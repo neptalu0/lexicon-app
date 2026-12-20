@@ -2,6 +2,12 @@
 
 All notable changes to **Lexicon Lens** (`dev.lexiconlens`). Releases ship as a single universal pure-Java/DEX APK (works on `arm64-v8a`, `armeabi-v7a`, and `x86`/`x86_64`, Android 8.0+).
 
+## [v1.2.7] — 2026-12-20
+- **System-bar & cutout insets:** Added `WindowInsets` padding (`systemBars`, `displayCutout`, `ime` on API 30+, legacy fallback below) and `clipToPadding(false)` in `MainActivity` so bottom cards no longer tuck behind 3-button or gesture nav bars on Android 15/16.
+- **Overlay safe-area clamping:** Clamped the floating icon, dismiss `✕` circle, result panel bounds/width, and panel scroll height inside safe insets in `OverlayService`.
+- **Damage-first sorting:** Valid plays now sort deterministically by computed PopCap quarter-hearts descending, then word length descending, then LLM `score` / original order — preventing bogus `score: 0` values from burying high-damage words.
+- **Bogus label cleanup:** Strips contradictory LLM `"invalid"`-style notes and zero-damage labels (`"0"`, `"~0"`, `"0.0"`, `"none"`, `"n/a"`) from plays confirmed valid against the board tiles.
+
 ## [v1.2.6] — 2026-12-20
 - **Offline Manual Anagram Solver (No API needed):** Added a collapsible **`No API? Manual Anagram Solver (Basic)`** card backed by a bundled `enable1` wordlist (`assets/words.txt.gz`, 170,398 filtered 3–16 letter words, ~435 KB compressed).
 - **`QU`-aware & app-switch friendly:** Auto-saves typed board letters (`manual_board_draft`) across app switches (`onPause` / `Calculate Words`), treats `Q` / `QU` as indivisible Bookworm tiles, and returns the top 40 longest matches.
