@@ -1421,7 +1421,27 @@ public class OverlayService extends Service {
             structuredContainer.addView(ctx, lp);
         }
 
-        // Mini tile grid highlighting the selected play's exact tiles.
+            if (lastBoard.modifiers != null && lastBoard.modifiers.hasAnyModifier()) {
+                String modText = lastBoard.modifiers.compactLabel();
+                if (!modText.isEmpty()) {
+                    TextView modChip = new TextView(this);
+                    modChip.setText("FX: " + modText);
+                    modChip.setTextColor(lastBoard.modifiers.uncertain ? 0xFFFFCC80 : 0xFFAED581);
+                    modChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+                    modChip.setPadding(dp(8), dp(3), dp(8), dp(3));
+                    GradientDrawable modBg = new GradientDrawable();
+                    modBg.setColor(lastBoard.modifiers.uncertain ? 0xFF332614 : 0xFF1F2B1C);
+                    modBg.setCornerRadius(dp(6));
+                    modBg.setStroke(dp(1), lastBoard.modifiers.uncertain ? 0xFF8C6226 : 0xFF4F7A3E);
+                    modChip.setBackground(modBg);
+                    LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    mlp.bottomMargin = dp(8);
+                    structuredContainer.addView(modChip, mlp);
+                }
+            }
+
+            // Mini tile grid highlighting the selected play's exact tiles.
         Set<Integer> highlight = Collections.emptySet();
         if (!lastBoard.validPlays.isEmpty()) {
             if (selectedPlayIndex < 0 || selectedPlayIndex >= lastBoard.validPlays.size()) {
@@ -1524,7 +1544,17 @@ public class OverlayService extends Service {
 
             int quarters = p.heartsInQuarters();
             if (quarters > 0) {
-                card.addView(buildHeartMeterRow(quarters, p.heartsEstimated));
+                card.addView(buildHeartMeterRow(p, quarters, p.heartsEstimated));
+            } else if (p.hearts == 0.0 && lastBoard.modifiers != null && lastBoard.modifiers.hasAnyModifier()) {
+                card.addView(buildHeartMeterRow(p, 0, true));
+            }
+            if (!p.heartsBreakdown.isEmpty()) {
+                TextView fxTv = new TextView(this);
+                fxTv.setText(p.heartsBreakdown);
+                fxTv.setTextColor(0xFFAEC8A2);
+                fxTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+                fxTv.setPadding(0, dp(1), 0, 0);
+                card.addView(fxTv);
             }
 
             if (!p.note.isEmpty()) {
@@ -1594,7 +1624,7 @@ public class OverlayService extends Service {
         return s.matches("^[~≈]?\\s*(?:\\d+\\s+(?:and\\s+)?[1-3]\\s*/\\s*[24]|[1-3]\\s*/\\s*[24]|[¼½¾]|\\d+\\s*[¼½¾])$");
     }
 
-    private LinearLayout buildHeartMeterRow(int quarters, boolean estimated) {
+    private LinearLayout buildHeartMeterRow(BoardResponse.Play play, int quarters, boolean estimated) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1625,9 +1655,15 @@ public class OverlayService extends Service {
         }
         boolean capped = fullCount > maxIcons || (fullCount == maxIcons && rem > 0);
 
-        // Keep a single compact label (e.g. "4 1/2", "~5" for fallback estimates, or "9 1/4 total" when capped at 8 icons).
+        // Keep a single compact label (e.g. "~1 1/2", "~0" when armor blocks all dmg,
+        // "~2 (1 1/2-2 1/2)" for uncertain modifiers, or "9 1/4 total" when capped at 8 icons).
         TextView label = new TextView(this);
-        String text = (estimated ? "~" : "") + BoardResponse.formatHearts(quarters) + (capped ? " total" : "");
+        String qText = quarters > 0 ? BoardResponse.formatHearts(quarters) : "0";
+        String text = (estimated ? "~" : "") + qText + (capped ? " total" : "");
+        if (play != null && play.hasDamageRange()) {
+            text += " (" + BoardResponse.formatHearts(play.heartsMinInQuarters())
+                    + "-" + BoardResponse.formatHearts(play.heartsMaxInQuarters()) + ")";
+        }
         label.setText(text);
         label.setTextColor(0xFFFFC4C9);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);

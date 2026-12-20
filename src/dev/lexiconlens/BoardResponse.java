@@ -47,12 +47,100 @@ public final class BoardResponse {
         }
     }
 
+    public static final class Modifiers {
+        public final int lexPowerPct;         // Lex level/attack bonus %, e.g. 0, 25, 50, ...
+        public final int lexPowerUpStacks;    // active Power-Up Potion / buff stacks (each +25%)
+        public final int lexPowerDownStacks;  // active Power-Down debuff on Lex (each -25%, cancels Power-Up)
+        public final int enemyArmourQuarters; // flat armor reduction in quarter-hearts (e.g. 4 = 1 heart)
+        public final double enemyWeaknessMult; // e.g. 1.0, 1.5, 2.0, 2.5 when word hits weakness
+        public final int enemyShieldAbsorbQuarters; // Vol. 2 absorbing/reflecting shield reduction
+        public final double treasureMult;     // multiplicative bonus from active treasures (default 1.0)
+        public final String summary;          // compact human-readable tag list
+        public final boolean uncertain;       // true when any effect magnitude was unconfirmed/unknown
+
+        public Modifiers(
+                int lexPowerPct,
+                int lexPowerUpStacks,
+                int lexPowerDownStacks,
+                int enemyArmourQuarters,
+                double enemyWeaknessMult,
+                int enemyShieldAbsorbQuarters,
+                double treasureMult,
+                String summary,
+                boolean uncertain
+        ) {
+            this.lexPowerPct = lexPowerPct;
+            this.lexPowerUpStacks = lexPowerUpStacks;
+            this.lexPowerDownStacks = lexPowerDownStacks;
+            this.enemyArmourQuarters = enemyArmourQuarters;
+            this.enemyWeaknessMult = enemyWeaknessMult;
+            this.enemyShieldAbsorbQuarters = enemyShieldAbsorbQuarters;
+            this.treasureMult = treasureMult;
+            this.summary = summary == null ? "" : summary;
+            this.uncertain = uncertain;
+        }
+
+        public static Modifiers neutral() {
+            return new Modifiers(0, 0, 0, 0, 1.0, 0, 1.0, "", false);
+        }
+
+        public boolean hasAnyModifier() {
+            return lexPowerPct != 0
+                    || lexPowerUpStacks != 0
+                    || lexPowerDownStacks != 0
+                    || enemyArmourQuarters > 0
+                    || Math.abs(enemyWeaknessMult - 1.0) > 0.001
+                    || enemyShieldAbsorbQuarters > 0
+                    || Math.abs(treasureMult - 1.0) > 0.001
+                    || uncertain;
+        }
+
+        // Net Power-Up / Power-Down multiplier: Power-Up (+25%) and Power-Down (-25%) cancel 1:1.
+        public double powerBuffFactor() {
+            int net = lexPowerUpStacks - lexPowerDownStacks;
+            if (net > 0) return Math.pow(1.25, Math.min(net, 6));
+            if (net < 0) return Math.max(0.25, Math.pow(0.75, Math.min(-net, 4)));
+            return 1.0;
+        }
+
+        public String compactLabel() {
+            if (!summary.isEmpty()) return summary;
+            List<String> parts = new ArrayList<>();
+            if (lexPowerPct != 0) parts.add((lexPowerPct > 0 ? "+" : "") + lexPowerPct + "% lvl");
+            int net = lexPowerUpStacks - lexPowerDownStacks;
+            if (net > 0) parts.add("Power-Up" + (net > 1 ? "×" + net : "") + " (+25%)");
+            else if (net < 0) parts.add("Power-Down" + (net < -1 ? "×" + (-net) : "") + " (-25%)");
+            if (Math.abs(treasureMult - 1.0) > 0.001) {
+                parts.add(String.format(Locale.US, "×%.2f treasure", treasureMult));
+            }
+            if (Math.abs(enemyWeaknessMult - 1.0) > 0.001) {
+                parts.add(String.format(Locale.US, "×%.2f weak", enemyWeaknessMult));
+            }
+            if (enemyArmourQuarters > 0) {
+                parts.add("-" + formatHearts(enemyArmourQuarters) + " armor");
+            }
+            if (enemyShieldAbsorbQuarters > 0) {
+                parts.add("-" + formatHearts(enemyShieldAbsorbQuarters) + " shield");
+            }
+            if (parts.isEmpty() && uncertain) return "modifiers uncertain";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < parts.size(); i++) {
+                if (i > 0) sb.append(" · ");
+                sb.append(parts.get(i));
+            }
+            return sb.toString();
+        }
+    }
+
     public static final class Play {
         public final String word;
         public final String note;
         public final String dmg;
         public final double hearts; // base hearts damage (rounded to nearest 0.25), -1 if unknown
         public final boolean heartsEstimated; // true when computed from tile grid or uncertain modifiers
+        public final double heartsMin; // lower-bound possible damage when effects are active (-1 if same/unknown)
+        public final double heartsMax; // upper-bound possible damage when effects are active (-1 if same/unknown)
+        public final String heartsBreakdown; // e.g. "base 1 1/2 · Power-Up 2 · Armor -1/2"
         public final int score; // -1 if unspecified
         public final int aiOrder;
         public final boolean valid;
@@ -68,6 +156,9 @@ public final class BoardResponse {
                 String dmg,
                 double hearts,
                 boolean heartsEstimated,
+                double heartsMin,
+                double heartsMax,
+                String heartsBreakdown,
                 int score,
                 int aiOrder,
                 boolean valid,
@@ -82,6 +173,9 @@ public final class BoardResponse {
             this.dmg = dmg;
             this.hearts = hearts;
             this.heartsEstimated = heartsEstimated;
+            this.heartsMin = heartsMin;
+            this.heartsMax = heartsMax;
+            this.heartsBreakdown = heartsBreakdown == null ? "" : heartsBreakdown;
             this.score = score;
             this.aiOrder = aiOrder;
             this.valid = valid;
@@ -96,9 +190,26 @@ public final class BoardResponse {
             if (hearts <= 0) return -1;
             return (int) Math.round(hearts * 4.0);
         }
+
+        public int heartsMinInQuarters() {
+            if (heartsMin <= 0) return -1;
+            return (int) Math.round(heartsMin * 4.0);
+        }
+
+        public int heartsMaxInQuarters() {
+            if (heartsMax <= 0) return -1;
+            return (int) Math.round(heartsMax * 4.0);
+        }
+
+        public boolean hasDamageRange() {
+            int lo = heartsMinInQuarters();
+            int hi = heartsMaxInQuarters();
+            return lo > 0 && hi > lo;
+        }
     }
 
     public final String context;
+    public final Modifiers modifiers;
     public final List<Tile> tiles;
     public final int cols;
     public final int rows;
@@ -109,6 +220,7 @@ public final class BoardResponse {
 
     private BoardResponse(
             String context,
+            Modifiers modifiers,
             List<Tile> tiles,
             int rows,
             int cols,
@@ -118,6 +230,7 @@ public final class BoardResponse {
             String rawText
     ) {
         this.context = context;
+        this.modifiers = modifiers == null ? Modifiers.neutral() : modifiers;
         this.tiles = tiles;
         this.rows = rows;
         this.cols = cols;
@@ -145,6 +258,7 @@ public final class BoardResponse {
             if (context.isEmpty()) {
                 context = optStringClean(root, "combat_context");
             }
+            Modifiers modifiers = parseModifiers(root, context);
 
             List<Tile> tiles = new ArrayList<>();
             int[] dims = new int[]{0, 0};
@@ -192,7 +306,7 @@ public final class BoardResponse {
 
                     if (!hasBoard) {
                         valid.add(new Play(
-                                word, note, dmg, hearts, false, score, i,
+                                word, note, dmg, hearts, false, -1.0, -1.0, "", score, i,
                                 true, "", Collections.<Integer>emptySet(),
                                 Collections.<String>emptyList(), false, false
                         ));
@@ -201,7 +315,7 @@ public final class BoardResponse {
 
                     MatchResult mr = matchWordToTiles(word, tiles);
                     if (mr.valid) {
-        boolean usesGem = false;
+                        boolean usesGem = false;
                         boolean usesHazard = false;
                         List<String> specialTags = new ArrayList<>();
                         List<Tile> matchedTiles = new ArrayList<>(mr.tileIndices.size());
@@ -214,24 +328,30 @@ public final class BoardResponse {
                                 if (t.isHazard()) usesHazard = true;
                             }
                         }
-                        // Compute deterministic PopCap base damage from validated tiles (always authoritative over
-                        // any LLM-guessed "hearts" field). Mark as estimated (~) because Lex level %, potions,
-                        // treasures, weaknesses, and enemy armor are outside the tile grid.
-                        double boardHearts = estimateHeartsFromMatchedTiles(matchedTiles);
+        // Compute deterministic PopCap base damage and possible modifier outcomes
+        // (level %, Power-Up +25% / Power-Down -25%, treasures, weakness, armor, shield).
+        // Base is shown cleanly with compact "potion X · pwr-dn Y" scenarios when neutral.
+                        DamageCalc calc = computeDamageFromMatchedTiles(matchedTiles, modifiers);
                         boolean estimated = false;
-                        if (boardHearts > 0) {
-                            hearts = boardHearts;
+                        double heartsMin = -1.0;
+                        double heartsMax = -1.0;
+                        String breakdown = "";
+                        if (calc.baseQuarters > 0) {
+                            hearts = calc.currentQuarters / 4.0;
+                            heartsMin = calc.minQuarters / 4.0;
+                            heartsMax = calc.maxQuarters / 4.0;
+                            breakdown = calc.breakdown;
                             estimated = true;
                         } else if (hearts > 0) {
                             estimated = true;
                         }
                         valid.add(new Play(
-                                word, note, dmg, hearts, estimated, score, i,
+                                word, note, dmg, hearts, estimated, heartsMin, heartsMax, breakdown, score, i,
                                 true, "", mr.tileIndices, specialTags, usesGem, usesHazard
                         ));
                     } else {
                         invalid.add(new Play(
-                                word, note, dmg, hearts, false, score, i,
+                                word, note, dmg, hearts, false, -1.0, -1.0, "", score, i,
                                 false, mr.reason, Collections.<Integer>emptySet(),
                                 Collections.<String>emptyList(), false, false
                         ));
@@ -264,7 +384,7 @@ public final class BoardResponse {
                 if (p.word.length() > maxLen) maxLen = p.word.length();
             }
 
-            return new BoardResponse(context, tiles, dims[0], dims[1], valid, invalid, maxLen, rawText);
+            return new BoardResponse(context, modifiers, tiles, dims[0], dims[1], valid, invalid, maxLen, rawText);
         } catch (Throwable ignored) {
             return null;
         }
@@ -281,10 +401,16 @@ public final class BoardResponse {
                     .append(" (").append(p.word.length()).append(')');
             String heartStr = formatHearts(p.heartsInQuarters());
             if (!heartStr.isEmpty()) {
-                sb.append(" [").append(p.heartsEstimated ? "~" : "").append(heartStr).append(" hearts]");
+                sb.append(" [").append(p.heartsEstimated ? "~" : "").append(heartStr);
+                if (p.hasDamageRange()) {
+                    sb.append(" (").append(formatHearts(p.heartsMinInQuarters()))
+                            .append("-").append(formatHearts(p.heartsMaxInQuarters())).append(")");
+                }
+                sb.append(" hearts]");
             } else if (!p.dmg.isEmpty()) {
                 sb.append(" [").append(p.dmg).append(']');
             }
+            if (!p.heartsBreakdown.isEmpty()) sb.append(" {").append(p.heartsBreakdown).append('}');
             if (!p.note.isEmpty()) sb.append(" - ").append(p.note);
             sb.append('\n');
         }
@@ -397,10 +523,60 @@ public final class BoardResponse {
             1, 2, 3, 4, 6, 8, 11, 14, 18, 22, 27, 32, 38, 44, 52
     };
 
-    // Deterministic PopCap base damage from validated board tiles (before Lex level %,
-    // potions, treasures, weaknesses, and enemy armor).
+    private static final class DamageCalc {
+        final int baseQuarters;
+        final int currentQuarters;
+        final int minQuarters;
+        final int maxQuarters;
+        final String breakdown;
+
+        DamageCalc(int baseQuarters, int currentQuarters, int minQuarters, int maxQuarters, String breakdown) {
+            this.baseQuarters = baseQuarters;
+            this.currentQuarters = currentQuarters;
+            this.minQuarters = minQuarters;
+            this.maxQuarters = maxQuarters;
+            this.breakdown = breakdown;
+        }
+    }
+
+    // PopCap Bookworm Adventures modifier pipeline (verified from BWA bot/solver trace):
+    //   inner    = Q * (1 + lexPowerPct/100) + ceil(gemBonusSum * Q)
+    //   boosted  = treasureMult * powerBuffFactor * inner
+    //   preFloor = weaknessMult * boosted
+    //   final    = max(0, floor(preFloor) - armourQuarters - shieldAbsorbQuarters)
+    public static int computeQuartersWithModifiers(
+            int baseQuarters,
+            double gemBonusSum,
+            int lexPowerPct,
+            double powerBuffFactor,
+            double treasureMult,
+            double weaknessMult,
+            int armourQuarters,
+            int shieldAbsorbQuarters
+    ) {
+        if (baseQuarters <= 0) return -1;
+        double inner = baseQuarters * (1.0 + lexPowerPct / 100.0);
+        if (gemBonusSum > 0.0) {
+            inner += Math.ceil(gemBonusSum * baseQuarters - 1e-9);
+        }
+        double boosted = treasureMult * powerBuffFactor * inner;
+        double preFloor = weaknessMult * boosted;
+        int floored = (int) Math.floor(preFloor + 1e-9);
+        int afterDef = floored - Math.max(0, armourQuarters) - Math.max(0, shieldAbsorbQuarters);
+        return Math.max(0, afterDef);
+    }
+
+    // Backwards-compatible base damage helper (no external buffs/debuffs).
     public static double estimateHeartsFromMatchedTiles(List<Tile> matchedTiles) {
-        if (matchedTiles == null || matchedTiles.isEmpty()) return -1.0;
+        DamageCalc calc = computeDamageFromMatchedTiles(matchedTiles, Modifiers.neutral());
+        return calc.currentQuarters > 0 ? (calc.currentQuarters / 4.0) : -1.0;
+    }
+
+    private static DamageCalc computeDamageFromMatchedTiles(List<Tile> matchedTiles, Modifiers mod) {
+        if (matchedTiles == null || matchedTiles.isEmpty()) {
+            return new DamageCalc(-1, -1, -1, -1, "");
+        }
+        Modifiers m = mod == null ? Modifiers.neutral() : mod;
         double weightSum = 0.0;
         double gemBonusSum = 0.0;
         for (Tile t : matchedTiles) {
@@ -411,14 +587,209 @@ public final class BoardResponse {
             weightSum += tileLetterWeight(t.letter);
             gemBonusSum += tileGemBonus(t.tag);
         }
-        if (weightSum <= 0.0) return -1.0;
+        if (weightSum <= 0.0) {
+            return new DamageCalc(-1, -1, -1, -1, "");
+        }
         int roundedWeight = (int) Math.floor(weightSum + 0.5);
         int clamped = Math.max(2, Math.min(16, roundedWeight));
-        int baseQuarters = QUARTER_HEARTS_BY_WEIGHT[clamped - 2];
-        // Verified BWA formula adds ceil(gemBonusSum * baseQuarters) quarter-hearts (additive %).
-        // Subtracting 1e-9 guards exact integers (e.g. 0.25 * 20) against IEEE-754 float overshoot.
-        int totalQuarters = baseQuarters + (int) Math.ceil(gemBonusSum * baseQuarters - 1e-9);
-        return Math.max(0.25, totalQuarters / 4.0);
+        int baseQ = QUARTER_HEARTS_BY_WEIGHT[clamped - 2];
+
+        int unmodQ = computeQuartersWithModifiers(baseQ, gemBonusSum, m.lexPowerPct, 1.0, 1.0, 1.0, 0, 0);
+        int currQ = computeQuartersWithModifiers(
+                baseQ, gemBonusSum, m.lexPowerPct, m.powerBuffFactor(),
+                m.treasureMult, m.enemyWeaknessMult, m.enemyArmourQuarters, m.enemyShieldAbsorbQuarters
+        );
+        // Possible scenarios shown compactly when buffs/debuffs/potions are relevant:
+        //   - Current active modifiers (or base if none)
+        //   - With +1 Power-Up potion (1.25x) — always handy when a battle is close
+        //   - With Power-Down (0.75x) if debuffed or uncertain
+        int poweredQ = computeQuartersWithModifiers(
+                baseQ, gemBonusSum, m.lexPowerPct, m.powerBuffFactor() * 1.25,
+                m.treasureMult, m.enemyWeaknessMult, m.enemyArmourQuarters, m.enemyShieldAbsorbQuarters
+        );
+        int weakQ = computeQuartersWithModifiers(
+                baseQ, gemBonusSum, m.lexPowerPct, m.powerBuffFactor() * 0.75,
+                m.treasureMult, m.enemyWeaknessMult, m.enemyArmourQuarters, m.enemyShieldAbsorbQuarters
+        );
+
+        StringBuilder bd = new StringBuilder();
+        boolean hasModifiers = m.hasAnyModifier();
+        if (hasModifiers) {
+            bd.append("base ").append(formatHeartsOrZero(unmodQ));
+            int netBuff = m.lexPowerUpStacks - m.lexPowerDownStacks;
+            if (netBuff > 0) {
+                bd.append(" · active ").append(formatHeartsOrZero(currQ));
+            } else if (netBuff < 0) {
+                bd.append(" · pwr-down ").append(formatHeartsOrZero(currQ));
+            }
+            if (Math.abs(m.treasureMult - 1.0) > 0.001) {
+                bd.append(String.format(Locale.US, " · ×%.2f tr", m.treasureMult));
+            }
+            if (Math.abs(m.enemyWeaknessMult - 1.0) > 0.001) {
+                bd.append(String.format(Locale.US, " · ×%.2f wk", m.enemyWeaknessMult));
+            }
+            if (m.enemyArmourQuarters > 0) {
+                bd.append(" · -").append(formatHearts(m.enemyArmourQuarters)).append(" arm");
+            }
+            if (m.enemyShieldAbsorbQuarters > 0) {
+                bd.append(" · -").append(formatHearts(m.enemyShieldAbsorbQuarters)).append(" shd");
+            }
+            if (m.uncertain) {
+                bd.append(" · pwr-up ").append(formatHeartsOrZero(poweredQ))
+                        .append(" / pwr-dn ").append(formatHeartsOrZero(weakQ));
+            } else if (netBuff <= 0) {
+                bd.append(" · +potion ").append(formatHeartsOrZero(poweredQ));
+            }
+        } else {
+            // No active buffs/debuffs detected — still surface compact "what if Power-Up / Power-Down"
+            bd.append("potion ").append(formatHeartsOrZero(poweredQ))
+                    .append(" · pwr-dn ").append(formatHeartsOrZero(weakQ));
+        }
+
+        int minQ = currQ;
+        int maxQ = currQ;
+        if (m.uncertain) {
+            minQ = Math.min(currQ, weakQ);
+            maxQ = Math.max(currQ, poweredQ);
+        }
+        return new DamageCalc(baseQ, currQ, minQ, maxQ, bd.toString());
+    }
+
+    private static String formatHeartsOrZero(int quarters) {
+        if (quarters <= 0) return "0";
+        return formatHearts(quarters);
+    }
+
+    private static final Pattern LEVEL_PCT_PATTERN = Pattern.compile(
+            "\\+?(\\d{1,3})\\s*%\\s*(?:atk|attack|pwr|power|lvl|level|dmg|damage)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern WEAKNESS_MULT_PATTERN = Pattern.compile(
+            "(?:weak|weakness)[^\\d]{0,12}(\\d+(?:\\.\\d+)?)\\s*[x×]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ARMOR_HEARTS_PATTERN = Pattern.compile(
+            "(?:armou?r|shield)[^\\d]{0,12}(\\d+(?:\\.\\d+)?)\\s*(?:hearts?|hp)?", Pattern.CASE_INSENSITIVE);
+
+    // Parses optional structured "modifiers" JSON object (plus safe keyword fallback on "context").
+    public static Modifiers parseModifiers(JSONObject root, String contextText) {
+        int lexPowerPct = 0;
+        int powerUpStacks = 0;
+        int powerDownStacks = 0;
+        int armourQuarters = 0;
+        double weaknessMult = 1.0;
+        int shieldQuarters = 0;
+        double treasureMult = 1.0;
+        boolean uncertain = false;
+        String summary = "";
+
+        JSONObject modObj = root.optJSONObject("modifiers");
+        if (modObj != null) {
+            if (modObj.has("lex_power_pct") && !modObj.isNull("lex_power_pct")) {
+                lexPowerPct = clampInt(modObj.optInt("lex_power_pct", 0), 0, 500);
+            }
+            if (modObj.has("power_up") && !modObj.isNull("power_up")) {
+                Object v = modObj.opt("power_up");
+                if (v instanceof Boolean) powerUpStacks = ((Boolean) v) ? 1 : 0;
+                else if (v instanceof Number) powerUpStacks = clampInt(((Number) v).intValue(), 0, 6);
+            }
+            if (modObj.has("power_down") && !modObj.isNull("power_down")) {
+                Object v = modObj.opt("power_down");
+                if (v instanceof Boolean) powerDownStacks = ((Boolean) v) ? 1 : 0;
+                else if (v instanceof Number) powerDownStacks = clampInt(((Number) v).intValue(), 0, 4);
+            }
+            if (modObj.has("enemy_armor_hearts") && !modObj.isNull("enemy_armor_hearts")) {
+                double a = modObj.optDouble("enemy_armor_hearts", 0.0);
+                if (a > 0 && a <= 20) armourQuarters = (int) Math.round(a * 4.0);
+            } else if (modObj.has("enemy_armour_hearts") && !modObj.isNull("enemy_armour_hearts")) {
+                double a = modObj.optDouble("enemy_armour_hearts", 0.0);
+                if (a > 0 && a <= 20) armourQuarters = (int) Math.round(a * 4.0);
+            } else {
+                String armTier = optStringClean(modObj, "enemy_armor").toLowerCase(Locale.US);
+                if (armTier.isEmpty()) armTier = optStringClean(modObj, "enemy_armour").toLowerCase(Locale.US);
+                if (armTier.contains("heavy")) armourQuarters = 12;      // ~3 hearts (BWA heavy armor band)
+                else if (armTier.contains("medium") || armTier.contains("armored") || armTier.equals("mod")) armourQuarters = 6; // ~1.5 hearts
+                else if (armTier.contains("light")) armourQuarters = 3;  // ~0.75 heart
+            }
+            if (modObj.has("enemy_weakness_mult") && !modObj.isNull("enemy_weakness_mult")) {
+                double w = modObj.optDouble("enemy_weakness_mult", 1.0);
+                if (w >= 0.5 && w <= 5.0) weaknessMult = w;
+            }
+            if (modObj.has("enemy_shield_hearts") && !modObj.isNull("enemy_shield_hearts")) {
+                double s = modObj.optDouble("enemy_shield_hearts", 0.0);
+                if (s > 0 && s <= 20) shieldQuarters = (int) Math.round(s * 4.0);
+            }
+            if (modObj.has("treasure_mult") && !modObj.isNull("treasure_mult")) {
+                double tr = modObj.optDouble("treasure_mult", 1.0);
+                if (tr >= 0.5 && tr <= 5.0) treasureMult = tr;
+            }
+            if (modObj.has("uncertain") && !modObj.isNull("uncertain")) {
+                uncertain = modObj.optBoolean("uncertain", false);
+            }
+            summary = optStringClean(modObj, "summary");
+        }
+
+        // Also detect clear status keywords from "context" when structured fields weren't set
+        // (covers older custom prompts too).
+        if (contextText != null && !contextText.isEmpty()) {
+            String low = contextText.toLowerCase(Locale.US);
+            if (powerUpStacks == 0 && (low.contains("power-up potion") || low.contains("powered up") || low.contains("lex power-up") || low.contains("lex powered"))) {
+                powerUpStacks = 1;
+            }
+            if (powerDownStacks == 0 && (low.contains("power down") || low.contains("power-down") || low.contains("weakened lex") || low.contains("lex weakened"))) {
+                powerDownStacks = 1;
+            }
+            if (lexPowerPct == 0) {
+                Matcher lm = LEVEL_PCT_PATTERN.matcher(contextText);
+                if (lm.find()) {
+                    try {
+                        lexPowerPct = clampInt(Integer.parseInt(lm.group(1)), 0, 500);
+                    } catch (Throwable ignored) {}
+                }
+            }
+            if (Math.abs(weaknessMult - 1.0) < 0.001) {
+                Matcher wm = WEAKNESS_MULT_PATTERN.matcher(contextText);
+                if (wm.find()) {
+                    try {
+                        double w = Double.parseDouble(wm.group(1));
+                        if (w >= 1.1 && w <= 5.0) weaknessMult = w;
+                    } catch (Throwable ignored) {}
+                }
+            }
+            if (armourQuarters == 0) {
+                if (low.contains("heavily armored") || low.contains("heavy armor")) {
+                    armourQuarters = 12;
+                    uncertain = true;
+                } else if (low.contains("lightly armored") || low.contains("light armor")) {
+                    armourQuarters = 3;
+                    uncertain = true;
+                } else if (low.contains("armored") || low.contains("armor")) {
+                    Matcher am = ARMOR_HEARTS_PATTERN.matcher(contextText);
+                    if (am.find()) {
+                        try {
+                            double a = Double.parseDouble(am.group(1));
+                            if (a > 0 && a <= 20) armourQuarters = (int) Math.round(a * 4.0);
+                        } catch (Throwable ignored) {}
+                    } else {
+                        armourQuarters = 6;
+                        uncertain = true;
+                    }
+                }
+            }
+            if (shieldQuarters == 0 && (low.contains("absorbing shield") || low.contains("reflecting shield") || low.contains("reflect shield"))) {
+                shieldQuarters = 4;
+                uncertain = true;
+            }
+            if (low.contains("enemy power-up") || low.contains("boss power-up") || low.contains("immunity shield")) {
+                uncertain = true;
+            }
+        }
+
+        return new Modifiers(
+                lexPowerPct, powerUpStacks, powerDownStacks,
+                armourQuarters, weaknessMult, shieldQuarters,
+                treasureMult, summary, uncertain
+        );
+    }
+
+    private static int clampInt(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
     }
 
     private static double tileLetterWeight(String token) {
