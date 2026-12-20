@@ -1,9 +1,9 @@
 # Lexicon Lens
 
-*** With AI:
+### With AI:
 ![demo ai](https://i.ibb.co/4Zv5NL9p/Screenshot-2026-12-20-19-10-39-392-ph-eendor-bookwormadventures.jpg)
 
-*** Manual:
+### Manual:
 ![demo manual](https://i.ibb.co/605dg9hW/Screenshot-2026-12-20-20-33-53-360-ph-eendor-bookwormadventures.jpg)
 
 
