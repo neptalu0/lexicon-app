@@ -51,8 +51,8 @@ public final class BoardResponse {
         public final String word;
         public final String note;
         public final String dmg;
-        public final double hearts; // parsed hearts damage (rounded to nearest 0.25), -1 if unknown
-        public final boolean heartsEstimated; // true when computed locally as a fallback
+        public final double hearts; // base hearts damage (rounded to nearest 0.25), -1 if unknown
+        public final boolean heartsEstimated; // true when computed from tile grid or uncertain modifiers
         public final int score; // -1 if unspecified
         public final int aiOrder;
         public final boolean valid;
@@ -201,21 +201,29 @@ public final class BoardResponse {
 
                     MatchResult mr = matchWordToTiles(word, tiles);
                     if (mr.valid) {
-                        boolean usesGem = false;
+        boolean usesGem = false;
                         boolean usesHazard = false;
                         List<String> specialTags = new ArrayList<>();
+                        List<Tile> matchedTiles = new ArrayList<>(mr.tileIndices.size());
                         for (int idx : mr.tileIndices) {
                             Tile t = tiles.get(idx);
+                            matchedTiles.add(t);
                             if (t.isSpecial()) {
                                 specialTags.add(t.tag);
                                 if (t.isGemOrPower()) usesGem = true;
                                 if (t.isHazard()) usesHazard = true;
                             }
                         }
+                        // Compute deterministic PopCap base damage from validated tiles (always authoritative over
+                        // any LLM-guessed "hearts" field). Mark as estimated (~) because Lex level %, potions,
+                        // treasures, weaknesses, and enemy armor are outside the tile grid.
+                        double boardHearts = estimateHeartsFromMatchedTiles(matchedTiles);
                         boolean estimated = false;
-                        if (hearts <= 0) {
-                            hearts = estimateHeartsFromBoard(word, specialTags);
-                            estimated = (hearts > 0);
+                        if (boardHearts > 0) {
+                            hearts = boardHearts;
+                            estimated = true;
+                        } else if (hearts > 0) {
+                            estimated = true;
                         }
                         valid.add(new Play(
                                 word, note, dmg, hearts, estimated, score, i,
@@ -241,6 +249,11 @@ public final class BoardResponse {
                 public int compare(Play a, Play b) {
                     if (sortByScore && a.score != b.score) {
                         return Integer.compare(b.score, a.score);
+                    }
+                    int qa = a.heartsInQuarters();
+                    int qb = b.heartsInQuarters();
+                    if (qa != qb) {
+                        return Integer.compare(qb, qa);
                     }
                     return Integer.compare(a.aiOrder, b.aiOrder);
                 }
@@ -376,48 +389,75 @@ public final class BoardResponse {
         return Math.round(v * 4.0) / 4.0;
     }
 
-    // Fallback estimate of Bookworm Adventures base damage in hearts when the AI omits "hearts"
-    // (approximates PopCap tile weights & gem multipliers, rounded to nearest 1/4 heart).
-    private static double estimateHeartsFromBoard(String word, List<String> specialTags) {
-        if (word == null || word.length() < 3) return -1.0;
-        double power = 0.0;
-        for (int i = 0; i < word.length(); i++) {
-            char c = word.charAt(i);
-            switch (c) {
-                case 'J': case 'Q': case 'X': case 'Z': power += 2.0; break;
-                case 'K': case 'V': case 'W': case 'Y': power += 1.75; break;
-                case 'B': case 'C': case 'F': case 'H': case 'M': case 'P': power += 1.25; break;
-                default: power += 1.0; break;
+    // Exact PopCap Bookworm Adventures (Vol. 1 & 2) base damage table in quarter-hearts,
+    // indexed by rounded effective word weight clamped to [2, 16]:
+    //   2->1/4, 3->1/2, 4->3/4, 5->1, 6->1 1/2, 7->2, 8->2 3/4, 9->3 1/2,
+    //   10->4 1/2, 11->5 1/2, 12->6 3/4, 13->8, 14->9 1/2, 15->11, 16->13.
+    private static final int[] QUARTER_HEARTS_BY_WEIGHT = new int[]{
+            1, 2, 3, 4, 6, 8, 11, 14, 18, 22, 27, 32, 38, 44, 52
+    };
+
+    // Deterministic PopCap base damage from validated board tiles (before Lex level %,
+    // potions, treasures, weaknesses, and enemy armor).
+    public static double estimateHeartsFromMatchedTiles(List<Tile> matchedTiles) {
+        if (matchedTiles == null || matchedTiles.isEmpty()) return -1.0;
+        double weightSum = 0.0;
+        double gemBonusSum = 0.0;
+        for (Tile t : matchedTiles) {
+            if (isZeroPointHazard(t.tag)) {
+                // Smashed/plagued tiles can still spell words but score 0 points and carry no gem.
+                continue;
             }
+            weightSum += tileLetterWeight(t.letter);
+            gemBonusSum += tileGemBonus(t.tag);
         }
-        int len = word.length();
-        double rawHearts;
-        if (len <= 3) rawHearts = 0.5;
-        else if (len == 4) rawHearts = 0.75;
-        else if (len == 5) rawHearts = 1.25;
-        else if (len == 6) rawHearts = 1.75;
-        else if (len == 7) rawHearts = 2.5;
-        else if (len == 8) rawHearts = 3.25;
-        else if (len == 9) rawHearts = 4.25;
-        else rawHearts = 4.25 + (len - 9) * 1.0;
+        if (weightSum <= 0.0) return -1.0;
+        int roundedWeight = (int) Math.floor(weightSum + 0.5);
+        int clamped = Math.max(2, Math.min(16, roundedWeight));
+        int baseQuarters = QUARTER_HEARTS_BY_WEIGHT[clamped - 2];
+        // Verified BWA formula adds ceil(gemBonusSum * baseQuarters) quarter-hearts (additive %).
+        // Subtracting 1e-9 guards exact integers (e.g. 0.25 * 20) against IEEE-754 float overshoot.
+        int totalQuarters = baseQuarters + (int) Math.ceil(gemBonusSum * baseQuarters - 1e-9);
+        return Math.max(0.25, totalQuarters / 4.0);
+    }
 
-        // Gentle boost for heavier consonants relative to average word weight (1.15/char)
-        double avgRatio = power / (len * 1.15);
-        if (avgRatio > 1.05) {
-            rawHearts *= Math.min(1.25, avgRatio);
+    private static double tileLetterWeight(String token) {
+        if (token == null || token.isEmpty()) return 0.0;
+        if (token.equals("QU")) return 2.75;
+        char c = token.charAt(0);
+        switch (c) {
+            case 'B': case 'C': case 'F': case 'H': case 'M': case 'P':
+                return 1.25;
+            case 'V': case 'W': case 'Y':
+                return 1.5;
+            case 'J': case 'K': case 'Q':
+                return 1.75;
+            case 'X': case 'Z':
+                return 2.0;
+            default:
+                return 1.0; // A, D, E, G, I, L, N, O, R, S, T, U
         }
+    }
 
-        double mult = 1.0;
-        for (String tag : specialTags) {
-            String t = tag.toLowerCase(Locale.US);
-            if (t.contains("ruby") || t.contains("garnet") || t.contains("red")) mult *= 1.5;
-            else if (t.contains("emerald") || t.contains("green")) mult *= 1.35;
-            else if (t.contains("sapphire") || t.contains("blue")) mult *= 1.25;
-            else if (t.contains("amethyst") || t.contains("purple") || t.contains("violet")) mult *= 1.2;
-            else if (t.contains("diamond") || t.contains("crystal")) mult *= 1.75;
-            else if (t.contains("gold") || t.contains("yellow")) mult *= 1.15;
-        }
-        return roundQuarter(Math.max(0.25, Math.min(20.0, rawHearts * mult)));
+    private static boolean isZeroPointHazard(String tag) {
+        if (tag == null || tag.isEmpty()) return false;
+        String t = tag.toLowerCase(Locale.US);
+        return t.contains("smash") || t.contains("crack")
+                || t.contains("plague") || t.contains("poison") || t.contains("toxic");
+    }
+
+    private static double tileGemBonus(String tag) {
+        if (tag == null || tag.isEmpty()) return 0.0;
+        String t = tag.toLowerCase(Locale.US);
+        if (t.contains("diamond") || t.contains("white")) return 1.00;
+        if (t.contains("crystal")) return 0.50;
+        if (t.contains("ruby") || t.contains("red")) return 0.35;
+        if (t.contains("garnet") || t.contains("orange")) return 0.30;
+        if (t.contains("sapphire") || t.contains("blue")) return 0.25;
+        if (t.contains("emerald") || t.contains("green")) return 0.20;
+        if (t.contains("amethyst") || t.contains("purple") || t.contains("violet")) return 0.15;
+        if (t.contains("topaz")) return 0.10;
+        return 0.0;
     }
 
     private static void parseTilesArray(JSONArray arr, List<Tile> out, int[] dims) {

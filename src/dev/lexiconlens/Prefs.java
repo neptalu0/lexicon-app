@@ -14,7 +14,7 @@ public final class Prefs {
     public static final String KEY_TEMPERATURE = "temperature";
     public static final String KEY_PROMPT_VERSION = "prompt_version";
 
-    public static final int CURRENT_PROMPT_VERSION = 3;
+    public static final int CURRENT_PROMPT_VERSION = 4;
 
     public static final String DEFAULT_BASE_URL = "https://api.openai.com/v1";
     public static final String DEFAULT_MODEL = "gpt-4o-mini";
@@ -35,15 +35,15 @@ public final class Prefs {
             + "    [\"N\", \"E:ruby\", \"M\", \"H\"]\n"
             + "  ],\n"
             + "  \"plays\": [\n"
-            + "    {\"word\": \"HORSEMEN\", \"score\": 95, \"hearts\": 4.5, \"dmg\": \"~lethal\", \"note\": \"Uses ruby E; lethal overkill\"},\n"
-            + "    {\"word\": \"REMORSE\", \"score\": 82, \"hearts\": 3.75, \"dmg\": \"7+ruby\", \"note\": \"Shorter but uses ruby E\"}\n"
+            + "    {\"word\": \"HORSEMEN\", \"score\": 95, \"dmg\": \"8+ruby\", \"note\": \"Uses ruby E; base ~4 3/4 before level bonus\"},\n"
+            + "    {\"word\": \"REMORSE\", \"score\": 82, \"dmg\": \"7+ruby\", \"note\": \"Shorter but uses ruby E\"}\n"
             + "  ]\n"
             + "}\n\n"
             + "Rules:\n"
-            + "- Read EVERY row/column of the tile grid carefully (usually 4x4; 'QU' is one tile). Mark special tiles as \"LETTER:tag\" (ruby, garnet, emerald, sapphire, amethyst, diamond, crystal, gold, burn, plague, poison, lock, smash, freeze, etc.). Plain tiles are just \"LETTER\".\n"
+            + "- Read EVERY row/column of the tile grid carefully (usually 4x4; 'QU' is one tile). Mark special tiles as \"LETTER:tag\" (ruby, garnet, emerald, sapphire, amethyst, diamond, crystal, burn, plague, poison, lock, smash, freeze, etc.). Plain tiles are just \"LETTER\".\n"
             + "- Only include standard English words (no proper nouns, no abbreviations) that can be spelled from the exact tiles above. Each tile instance can be used at most once (tiles do NOT need to be adjacent). Do NOT include invalid candidates.\n"
             + "- Rank plays highest EFFECTIVE IMPACT/DAMAGE first (integer score 0-100). A shorter word using gem/power tiles or high-value letters (J,K,Q,V,W,X,Y,Z) should rank above a longer plain word if it hits harder; also factor in clearing/avoiding hazards.\n"
-            + "- Include \"hearts\" as the estimated damage in hearts rounded to the nearest quarter (0.25, 0.5, 0.75, etc., e.g. 4.5 for 4 1/2 hearts) so the app can render heart icons. Return up to 8 verified valid plays. Keep note concise (<= 60 chars). Never claim exact certainty on HP — use labels like \"~lethal\" in \"dmg\" when relevant.\n"
+            + "- Return up to 8 verified valid plays. Keep note concise (<= 60 chars). Do NOT guess heart damage numbers — the app computes exact base PopCap heart damage from your \"tiles\" grid (before Lex level %, potions, treasures, and enemy armor). Never claim exact certainty on kills — write \"~lethal\" in \"dmg\" only if it clearly beats enemy HP.\n"
             + "- Note: the app independently validates every word against your \"tiles\" grid and highlights the tiles visually, so double-check every single letter count before replying.";
 
     private Prefs() {}
