@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Empty socket fill -->
+    <path
+        android:fillColor="#FF2E1E1B"
+        android:pathData="M12,21.2 C12,21.2 2.2,14.8 2.2,8.8 C2.2,5.6 4.7,3.3 7.6,3.3 C9.5,3.3 11.1,4.3 12,5.8 C12.9,4.3 14.5,3.3 16.4,3.3 C19.3,3.3 21.8,5.6 21.8,8.8 C21.8,14.8 12,21.2 12,21.2 Z" />
+    <!-- Subtle inner cavity shadow -->
+    <path
+        android:fillColor="#FF201311"
+        android:pathData="M12,19.3 C12,19.3 3.9,13.9 3.9,8.9 C3.9,6.6 5.6,4.9 7.6,4.9 C9.1,4.9 10.6,5.8 12,7.6 C13.4,5.8 14.9,4.9 16.4,4.9 C18.4,4.9 20.1,6.6 20.1,8.9 C20.1,13.9 12,19.3 12,19.3 Z" />
+    <!-- 1/4 horizontal fill (left 25%: x <= 7.1) -->
+    <group>
+        <clip-path android:pathData="M0,0 L7.1,0 L7.1,24 L0,24 Z" />
+        <path
+            android:fillColor="#FFC81D2B"
+            android:pathData="M12,21.2 C12,21.2 2.2,14.8 2.2,8.8 C2.2,5.6 4.7,3.3 7.6,3.3 C9.5,3.3 11.1,4.3 12,5.8 C12.9,4.3 14.5,3.3 16.4,3.3 C19.3,3.3 21.8,5.6 21.8,8.8 C21.8,14.8 12,21.2 12,21.2 Z" />
+        <path
+            android:fillColor="#FFF03E47"
+            android:pathData="M12,19.1 C12,19.1 3.7,13.6 3.7,8.7 C3.7,6.3 5.4,4.6 7.5,4.6 C9.1,4.6 10.6,5.5 11.6,7.1 C12.6,5.5 14.1,4.6 15.7,4.6 C17.8,4.6 19.5,6.3 19.5,8.7 C19.5,13.6 12,19.1 12,19.1 Z" />
+        <path
+            android:fillColor="#B8FFB8BF"
+            android:pathData="M5.1,8.6 C4.7,7.0 5.5,5.5 7.0,5.1 C7.7,4.9 8.4,5.1 8.5,5.6 C8.6,6.1 7.9,6.2 7.2,6.5 C6.3,6.9 6.0,7.8 5.9,8.5 C5.8,8.9 5.2,9.0 5.1,8.6 Z" />
+    </group>
+    <!-- Crisp divider line clipped strictly inside the heart silhouette -->
+    <group>
+        <clip-path android:pathData="M12,21.2 C12,21.2 2.2,14.8 2.2,8.8 C2.2,5.6 4.7,3.3 7.6,3.3 C9.5,3.3 11.1,4.3 12,5.8 C12.9,4.3 14.5,3.3 16.4,3.3 C19.3,3.3 21.8,5.6 21.8,8.8 C21.8,14.8 12,21.2 12,21.2 Z" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFCCA25E"
+            android:strokeWidth="0.85"
+            android:pathData="M7.1,2.0 L7.1,22.0" />
+    </group>
+    <!-- Outer bevel outline -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFCCA25E"
+        android:strokeWidth="1.25"
+        android:strokeLineJoin="round"
+        android:pathData="M12,21.2 C12,21.2 2.2,14.8 2.2,8.8 C2.2,5.6 4.7,3.3 7.6,3.3 C9.5,3.3 11.1,4.3 12,5.8 C12.9,4.3 14.5,3.3 16.4,3.3 C19.3,3.3 21.8,5.6 21.8,8.8 C21.8,14.8 12,21.2 12,21.2 Z" />
+</vector>

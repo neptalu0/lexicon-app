@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Empty socket fill -->
+    <path
+        android:fillColor="#FF2E1E1B"
+        android:pathData="M12,21.2 C12,21.2 2.2,14.8 2.2,8.8 C2.2,5.6 4.7,3.3 7.6,3.3 C9.5,3.3 11.1,4.3 12,5.8 C12.9,4.3 14.5,3.3 16.4,3.3 C19.3,3.3 21.8,5.6 21.8,8.8 C21.8,14.8 12,21.2 12,21.2 Z" />
+    <!-- Subtle inner cavity shadow -->
+    <path
+        android:fillColor="#FF201311"
+        android:pathData="M12,19.3 C12,19.3 3.9,13.9 3.9,8.9 C3.9,6.6 5.6,4.9 7.6,4.9 C9.1,4.9 10.6,5.8 12,7.6 C13.4,5.8 14.9,4.9 16.4,4.9 C18.4,4.9 20.1,6.6 20.1,8.9 C20.1,13.9 12,19.3 12,19.3 Z" />
+    <!-- Outer bevel outline -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF8E6C42"
+        android:strokeWidth="1.25"
+        android:strokeLineJoin="round"
+        android:pathData="M12,21.2 C12,21.2 2.2,14.8 2.2,8.8 C2.2,5.6 4.7,3.3 7.6,3.3 C9.5,3.3 11.1,4.3 12,5.8 C12.9,4.3 14.5,3.3 16.4,3.3 C19.3,3.3 21.8,5.6 21.8,8.8 C21.8,14.8 12,21.2 12,21.2 Z" />
+</vector>

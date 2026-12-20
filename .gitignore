@@ -1,0 +1,20 @@
+# Build outputs
+build/
+*.apk
+*.idsig
+*.ap_
+*.dex
+*.class
+
+# Local SDK jar & signing key (never commit)
+deps/
+*.keystore
+*.jks
+
+# Editor / OS junk
+.DS_Store
+*.swp
+*.swo
+.idea/
+.gradle/
+local.properties
