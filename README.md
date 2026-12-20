@@ -16,7 +16,7 @@ Lightweight Android floating overlay (`dev.lexiconlens`) for **Bookworm Adventur
   - Editable default prompt with a **Reset JSON Prompt** button (`CURRENT_PROMPT_VERSION = 3`).
 - **Quarter-heart damage meter:** Custom vector heart assets (`empty`, `1/4`, `1/2`, `3/4`, `full`) parsed from `"hearts"` (or explicit heart strings) with a clearly marked `~` fallback estimate when omitted.
 - **Sent-image preview:** Collapsible `▶ View sent image` section showing the exact JPEG bytes sent to the LLM along with raw → sent dimensions, `trimmed` status, and file size.
-- **Orientation-safe capture:** Handles portrait → landscape rotation and content resizes via `MediaProjection.Callback.onCapturedContentResize`, `setSurface(null)` before `resize(...)`, pre-capture dimension sync, and row-by-row `rowStride`/`pixelStride` copying.
+- **Orientation-safe capture:** Handles portrait → landscape rotation, foldables, and single-app content resizes via `WindowMetrics` (`getMaximumWindowMetrics().getBounds()` on API 30+, `getRealMetrics()` fallback on API 26–29) with `Configuration.densityDpi`, `DisplayManager.DisplayListener` alongside `onConfigurationChanged`, `MediaProjection.Callback.onCapturedContentResize` serialized on the capture handler, `setSurface(null)` before `resize(...)`, pre-capture dimension sync, and row-by-row `rowStride`/`pixelStride` copying.
 
 ## Requirements (Building in Termux)
 

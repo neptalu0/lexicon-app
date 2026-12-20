@@ -16,6 +16,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
@@ -31,6 +32,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -68,6 +70,8 @@ public class OverlayService extends Service {
     private static volatile boolean running = false;
 
     private WindowManager windowManager;
+    private DisplayManager displayManager;
+    private DisplayManager.DisplayListener displayListener;
     private MediaProjectionManager projectionManager;
     private MediaProjection mediaProjection;
     private MediaProjection.Callback projectionCallback;
@@ -174,9 +178,12 @@ public class OverlayService extends Service {
     private int selectedPlayIndex = 0;
 
     private final AtomicBoolean busy = new AtomicBoolean(false);
-    private int screenWidth;
-    private int screenHeight;
-    private int screenDpi;
+    private volatile int screenWidth;
+    private volatile int screenHeight;
+    private volatile int screenDpi;
+    private volatile int lastCapturedContentW;
+    private volatile int lastCapturedContentH;
+    private volatile long lastCapturedResizeAtMs;
     private String lastResultText = "";
     private String lastRawReply = "";
     private String lastStatusText = "";
@@ -190,6 +197,7 @@ public class OverlayService extends Service {
     public void onCreate() {
         super.onCreate();
         windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
         projectionManager = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         mainHandler = new Handler(Looper.getMainLooper());
         captureThread = new HandlerThread("LexiconCapture");
@@ -241,12 +249,19 @@ public class OverlayService extends Service {
                     @Override
                     public void onCapturedContentResize(int width, int height) {
                         if (width > 0 && height > 0) {
-                            final int dpi = Math.max(120, screenDpi);
-                            captureHandler.post(() -> resizeVirtualDisplay(width, height, dpi));
+                            lastCapturedContentW = width;
+                            lastCapturedContentH = height;
+                            lastCapturedResizeAtMs = System.currentTimeMillis();
+                            int dpi = Math.max(120, getResources().getConfiguration().densityDpi);
+                            screenDpi = dpi;
+                            resizeVirtualDisplay(width, height, dpi);
                         }
                     }
                 };
-                mediaProjection.registerCallback(projectionCallback, mainHandler);
+                // Run MediaProjection callbacks directly on captureHandler so resize updates
+                // stay serialized with capture reads and ImageReader ownership.
+                mediaProjection.registerCallback(projectionCallback, captureHandler);
+                registerDisplayListener();
                 recreateVirtualDisplay();
                 if (bubbleView == null) {
                     createOverlayViews();
@@ -320,50 +335,63 @@ public class OverlayService extends Service {
 
     @SuppressWarnings("deprecation")
     private void updateDisplayMetrics() {
-        DisplayMetrics dm = new DisplayMetrics();
-        windowManager.getDefaultDisplay().getRealMetrics(dm);
-        screenWidth = Math.max(1, dm.widthPixels);
-        screenHeight = Math.max(1, dm.heightPixels);
-        screenDpi = Math.max(120, dm.densityDpi);
-    }
-
-    private void recreateVirtualDisplay() {
-        updateDisplayMetrics();
-        resizeVirtualDisplay(screenWidth, screenHeight, screenDpi);
-    }
-
-    private void releaseVirtualDisplayOnly() {
-        if (virtualDisplay != null) {
-            try { virtualDisplay.release(); } catch (Throwable ignored) {}
-            virtualDisplay = null;
-        }
-        if (imageReader != null) {
-            try { imageReader.close(); } catch (Throwable ignored) {}
-            imageReader = null;
+        int dpi = getResources().getConfiguration().densityDpi;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Rect bounds = windowManager.getMaximumWindowMetrics().getBounds();
+            screenWidth = Math.max(1, bounds.width());
+            screenHeight = Math.max(1, bounds.height());
+            screenDpi = Math.max(120, dpi > 0 ? dpi : getResources().getDisplayMetrics().densityDpi);
+        } else {
+            DisplayMetrics dm = new DisplayMetrics();
+            windowManager.getDefaultDisplay().getRealMetrics(dm);
+            screenWidth = Math.max(1, dm.widthPixels);
+            screenHeight = Math.max(1, dm.heightPixels);
+            screenDpi = Math.max(120, dpi > 0 ? dpi : dm.densityDpi);
         }
     }
 
-    private void teardownProjection() {
-        releaseVirtualDisplayOnly();
-        if (mediaProjection != null) {
-            if (projectionCallback != null) {
-                try { mediaProjection.unregisterCallback(projectionCallback); } catch (Throwable ignored) {}
-                projectionCallback = null;
+    private void registerDisplayListener() {
+        if (displayManager == null || displayListener != null) return;
+        displayListener = new DisplayManager.DisplayListener() {
+            @Override
+            public void onDisplayAdded(int displayId) {}
+
+            @Override
+            public void onDisplayRemoved(int displayId) {}
+
+            @Override
+            public void onDisplayChanged(int displayId) {
+                if (displayId == Display.DEFAULT_DISPLAY) {
+                    handleDisplayGeometryChange();
+                }
             }
-            try { mediaProjection.stop(); } catch (Throwable ignored) {}
-            mediaProjection = null;
+        };
+        displayManager.registerDisplayListener(displayListener, mainHandler);
+    }
+
+    private void unregisterDisplayListener() {
+        if (displayManager != null && displayListener != null) {
+            try { displayManager.unregisterDisplayListener(displayListener); } catch (Throwable ignored) {}
+            displayListener = null;
         }
     }
 
-    @Override
-    public void onConfigurationChanged(Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
+    private void handleDisplayGeometryChange() {
         int oldW = screenWidth;
         int oldH = screenHeight;
+        int oldDpi = screenDpi;
         updateDisplayMetrics();
-        if (oldW != screenWidth || oldH != screenHeight) {
-            final int w = screenWidth;
-            final int h = screenHeight;
+        if (oldW != screenWidth || oldH != screenHeight || oldDpi != screenDpi) {
+            boolean recentContentResize = (System.currentTimeMillis() - lastCapturedResizeAtMs) < 750L
+                    && lastCapturedContentW > 0 && lastCapturedContentH > 0;
+            // Clear stale captured-region size when display bounds change unless
+            // onCapturedContentResize just reported the fresh size for this rotation.
+            if ((oldW != screenWidth || oldH != screenHeight) && !recentContentResize) {
+                lastCapturedContentW = 0;
+                lastCapturedContentH = 0;
+            }
+            final int w = lastCapturedContentW > 0 ? lastCapturedContentW : screenWidth;
+            final int h = lastCapturedContentH > 0 ? lastCapturedContentH : screenHeight;
             final int dpi = screenDpi;
             captureHandler.post(() -> resizeVirtualDisplay(w, h, dpi));
             if (bubbleView != null && bubbleParams != null) {
@@ -379,6 +407,50 @@ public class OverlayService extends Service {
             }
             updateDismissPosition();
         }
+    }
+
+    private void recreateVirtualDisplay() {
+        updateDisplayMetrics();
+        lastCapturedContentW = 0;
+        lastCapturedContentH = 0;
+        lastCapturedResizeAtMs = 0L;
+        final int w = screenWidth;
+        final int h = screenHeight;
+        final int dpi = screenDpi;
+        captureHandler.post(() -> resizeVirtualDisplay(w, h, dpi));
+    }
+
+    private void releaseVirtualDisplayOnly() {
+        if (virtualDisplay != null) {
+            try { virtualDisplay.release(); } catch (Throwable ignored) {}
+            virtualDisplay = null;
+        }
+        if (imageReader != null) {
+            try { imageReader.close(); } catch (Throwable ignored) {}
+            imageReader = null;
+        }
+    }
+
+    private void teardownProjection() {
+        unregisterDisplayListener();
+        lastCapturedContentW = 0;
+        lastCapturedContentH = 0;
+        lastCapturedResizeAtMs = 0L;
+        releaseVirtualDisplayOnly();
+        if (mediaProjection != null) {
+            if (projectionCallback != null) {
+                try { mediaProjection.unregisterCallback(projectionCallback); } catch (Throwable ignored) {}
+                projectionCallback = null;
+            }
+            try { mediaProjection.stop(); } catch (Throwable ignored) {}
+            mediaProjection = null;
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        handleDisplayGeometryChange();
     }
 
     private void resizeVirtualDisplay(int width, int height, int dpi) {
@@ -1087,10 +1159,11 @@ public class OverlayService extends Service {
 
     private CaptureResult captureCurrentFrameJpeg(int maxWidth) throws Exception {
         // Always sync virtual display dimensions with the current display right before capture
-        // (covers HyperOS/Android 15 rotation events where onConfigurationChanged arrived early or missed).
+        // (covers OEM rotation/fold events where config/display callbacks arrived early or missed).
+        // Prefer onCapturedContentResize dimensions when sharing a single app window.
         updateDisplayMetrics();
-        int capW = screenWidth;
-        int capH = screenHeight;
+        int capW = lastCapturedContentW > 0 ? lastCapturedContentW : screenWidth;
+        int capH = lastCapturedContentH > 0 ? lastCapturedContentH : screenHeight;
         int capDpi = screenDpi;
         if (imageReader == null || virtualDisplay == null
                 || imageReader.getWidth() != capW || imageReader.getHeight() != capH) {
