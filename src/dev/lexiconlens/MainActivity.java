@@ -2,6 +2,7 @@ package dev.lexiconlens;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -36,6 +37,10 @@ public class MainActivity extends Activity {
     private EditText maxTokensInput;
     private EditText temperatureInput;
     private EditText promptInput;
+    private LinearLayout advancedContent;
+    private TextView advancedHeaderTitle;
+    private boolean advancedExpanded = false;
+    private boolean advancedAcknowledged = false;
     private TextView statusText;
     private Button toggleBtn;
 
@@ -137,12 +142,76 @@ public class MainActivity extends Activity {
 
         root.addView(genRow, genRowLp);
 
-        addLabel(root, "Prompt (JSON mode enables visual board & card view)");
+        // Collapsible Advanced section wrapping the raw JSON prompt so casual users don't accidentally break parsing.
+        LinearLayout advancedCard = new LinearLayout(this);
+        advancedCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable advBg = new GradientDrawable();
+        advBg.setColor(0xFF211614);
+        advBg.setCornerRadius(dp(10));
+        advBg.setStroke(dp(1), 0xFF8C3B32);
+        advancedCard.setBackground(advBg);
+        advancedCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams advCardLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        advCardLp.topMargin = dp(16);
+
+        LinearLayout advancedHeader = new LinearLayout(this);
+        advancedHeader.setOrientation(LinearLayout.VERTICAL);
+
+        advancedHeaderTitle = new TextView(this);
+        advancedHeaderTitle.setText("▸ Advanced — Only touch if you know what you're doing");
+        advancedHeaderTitle.setTextColor(0xFFFFB2A8);
+        advancedHeaderTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        advancedHeaderTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        advancedHeader.addView(advancedHeaderTitle);
+
+        TextView advancedHeaderSub = new TextView(this);
+        advancedHeaderSub.setText("Raw prompt & JSON schema. Do not modify unless you understand how parsing works.");
+        advancedHeaderSub.setTextColor(0xFFD99A8E);
+        advancedHeaderSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        advancedHeaderSub.setPadding(0, dp(2), 0, 0);
+        advancedHeader.addView(advancedHeaderSub);
+
+        advancedHeader.setOnClickListener(v -> onAdvancedHeaderClicked());
+        advancedCard.addView(advancedHeader);
+
+        advancedContent = new LinearLayout(this);
+        advancedContent.setOrientation(LinearLayout.VERTICAL);
+        advancedContent.setVisibility(View.GONE);
+        LinearLayout.LayoutParams advContentLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        advContentLp.topMargin = dp(10);
+
+        TextView warnBanner = new TextView(this);
+        warnBanner.setText("⚠ DANGER ZONE: Lexicon Lens expects strict JSON (\"context\", \"tiles\", \"plays\", \"hearts\"). Breaking this schema disables visual cards, tile highlighting, local word validation, and heart damage icons. If anything breaks, tap \"Reset JSON Prompt\" below.");
+        warnBanner.setTextColor(0xFFFFD0C7);
+        warnBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        warnBanner.setPadding(dp(10), dp(8), dp(10), dp(8));
+        GradientDrawable warnBg = new GradientDrawable();
+        warnBg.setColor(0xFF331B17);
+        warnBg.setCornerRadius(dp(8));
+        warnBg.setStroke(dp(1), 0xFFB84739);
+        warnBanner.setBackground(warnBg);
+        LinearLayout.LayoutParams warnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        warnLp.bottomMargin = dp(10);
+        advancedContent.addView(warnBanner, warnLp);
+
+        TextView promptLabel = new TextView(this);
+        promptLabel.setText("Raw Prompt (JSON mode enables visual board & card view)");
+        promptLabel.setTextColor(0xFFE7D3AA);
+        promptLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        promptLabel.setPadding(0, 0, 0, dp(6));
+        advancedContent.addView(promptLabel);
+
         promptInput = makeInput("Prompt sent with screenshot",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         promptInput.setMinLines(8);
         promptInput.setGravity(Gravity.TOP | Gravity.START);
-        root.addView(promptInput);
+        advancedContent.addView(promptInput);
+
+        advancedCard.addView(advancedContent, advContentLp);
+        root.addView(advancedCard, advCardLp);
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -186,6 +255,41 @@ public class MainActivity extends Activity {
         root.addView(tip);
 
         setContentView(scroll);
+    }
+
+    private void onAdvancedHeaderClicked() {
+        if (advancedExpanded) {
+            setAdvancedExpanded(false);
+            return;
+        }
+        if (advancedAcknowledged) {
+            setAdvancedExpanded(true);
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("⚠ Advanced Prompt Settings")
+                .setMessage("Only touch this if you know what you are doing.\n\n"
+                        + "This prompt controls the strict JSON schema used for visual cards, "
+                        + "local tile validation, highlighting, and heart-damage icons. "
+                        + "Breaking field names or rules can break the overlay.\n\n"
+                        + "(If you mess it up, \"Reset JSON Prompt\" restores the default.)")
+                .setNegativeButton("Go Back", null)
+                .setPositiveButton("I know what I'm doing", (dialog, which) -> {
+                    advancedAcknowledged = true;
+                    setAdvancedExpanded(true);
+                })
+                .show();
+    }
+
+    private void setAdvancedExpanded(boolean expanded) {
+        advancedExpanded = expanded;
+        if (advancedContent != null) {
+            advancedContent.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        }
+        if (advancedHeaderTitle != null) {
+            advancedHeaderTitle.setText((expanded ? "▾ " : "▸ ")
+                    + "Advanced — Only touch if you know what you're doing");
+        }
     }
 
     private void addLabel(LinearLayout parent, String text) {

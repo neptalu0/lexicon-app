@@ -6,7 +6,7 @@ It captures your screen via `MediaProjection`, sends the frame to any OpenAI-com
 
 ## Easy Installation (Recommended)
 
-1. Download the latest prebuilt APK from [**GitHub Releases**](https://github.com/neptalu0/lexicon-app/releases/latest) (`LexiconLens-v1.2.1-universal.apk`).
+1. Download the latest prebuilt APK from [**GitHub Releases**](https://github.com/neptalu0/lexicon-app/releases/latest) (`LexiconLens-v1.2.2-universal.apk`).
 2. Tap the downloaded APK on your phone to install it (allow *Install unknown apps* if prompted).
 3. Open **Lexicon Lens**, configure your OpenAI-compatible **Base URL**, optional **API Key**, and **Vision Model**.
 4. Tap **Start Floating Overlay**, grant *Display over other apps* and screen-capture permission (**Entire screen** or the game window), then launch the game.
