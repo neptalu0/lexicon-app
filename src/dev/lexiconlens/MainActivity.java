@@ -25,10 +25,22 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
 public class MainActivity extends Activity {
     private static final int REQ_OVERLAY = 101;
     private static final int REQ_CAPTURE = 102;
     private static final int REQ_NOTIF = 103;
+    private static final String REPO_CHANGELOG_URL =
+            "https://github.com/neptalu0/lexicon-app/blob/main/CHANGELOG.md";
+    private static final String REPO_CHANGELOG_RAW_URL =
+            "https://raw.githubusercontent.com/neptalu0/lexicon-app/main/CHANGELOG.md";
+    private static final String REPO_RELEASES_URL =
+            "https://github.com/neptalu0/lexicon-app/releases/latest";
 
     private EditText baseUrlInput;
     private EditText apiKeyInput;
@@ -41,6 +53,12 @@ public class MainActivity extends Activity {
     private TextView advancedHeaderTitle;
     private boolean advancedExpanded = false;
     private boolean advancedAcknowledged = false;
+    private LinearLayout updatesContent;
+    private TextView updatesHeaderTitle;
+    private TextView changelogText;
+    private boolean updatesExpanded = false;
+    private boolean changelogLoading = false;
+    private String cachedChangelog = null;
     private TextView statusText;
     private Button toggleBtn;
 
@@ -183,7 +201,7 @@ public class MainActivity extends Activity {
         advContentLp.topMargin = dp(10);
 
         TextView warnBanner = new TextView(this);
-        warnBanner.setText("⚠ DANGER ZONE: Lexicon Lens expects strict JSON (\"context\", \"tiles\", \"plays\", \"hearts\"). Breaking this schema disables visual cards, tile highlighting, local word validation, and heart damage icons. If anything breaks, tap \"Reset JSON Prompt\" below.");
+        warnBanner.setText("⚠ DANGER ZONE: Lexicon Lens expects strict JSON (\"context\", \"modifiers\", \"tiles\", \"plays\"). Breaking this schema disables visual cards, modifier damage math, tile highlighting, and local word validation. If anything breaks, tap \"Reset JSON Prompt\" below.");
         warnBanner.setTextColor(0xFFFFD0C7);
         warnBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         warnBanner.setPadding(dp(10), dp(8), dp(10), dp(8));
@@ -254,6 +272,89 @@ public class MainActivity extends Activity {
         tip.setPadding(0, dp(16), 0, 0);
         root.addView(tip);
 
+        // Collapsible Updates & Changelog dropdown referencing the repo CHANGELOG.md
+        LinearLayout updatesCard = new LinearLayout(this);
+        updatesCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable updBg = new GradientDrawable();
+        updBg.setColor(0xFF1D1913);
+        updBg.setCornerRadius(dp(10));
+        updBg.setStroke(dp(1), 0xFF5D4826);
+        updatesCard.setBackground(updBg);
+        updatesCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams updCardLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        updCardLp.topMargin = dp(14);
+
+        LinearLayout updatesHeader = new LinearLayout(this);
+        updatesHeader.setOrientation(LinearLayout.VERTICAL);
+
+        updatesHeaderTitle = new TextView(this);
+        updatesHeaderTitle.setText("▸ Updates & Changelog (" + getAppVersionLabel() + ")");
+        updatesHeaderTitle.setTextColor(0xFFF7D694);
+        updatesHeaderTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        updatesHeaderTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        updatesHeader.addView(updatesHeaderTitle);
+
+        TextView updatesHeaderSub = new TextView(this);
+        updatesHeaderSub.setText("View progress so far from CHANGELOG.md & GitHub Releases.");
+        updatesHeaderSub.setTextColor(0xFFB5A27D);
+        updatesHeaderSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        updatesHeaderSub.setPadding(0, dp(2), 0, 0);
+        updatesHeader.addView(updatesHeaderSub);
+
+        updatesHeader.setOnClickListener(v -> toggleUpdatesSection());
+        updatesCard.addView(updatesHeader);
+
+        updatesContent = new LinearLayout(this);
+        updatesContent.setOrientation(LinearLayout.VERTICAL);
+        updatesContent.setVisibility(View.GONE);
+        LinearLayout.LayoutParams updContentLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        updContentLp.topMargin = dp(10);
+
+        LinearLayout linkRow = new LinearLayout(this);
+        linkRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams linkRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        linkRowLp.bottomMargin = dp(8);
+
+        Button openChangelogBtn = makeSmallButton("CHANGELOG.md", 0xFF2F261C, 0xFFF7D694, 0xFF7B5E2C);
+        openChangelogBtn.setOnClickListener(v -> openUrl(REPO_CHANGELOG_URL));
+        LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        b1Lp.rightMargin = dp(6);
+        linkRow.addView(openChangelogBtn, b1Lp);
+
+        Button openReleasesBtn = makeSmallButton("Releases", 0xFF2F261C, 0xFFF7D694, 0xFF7B5E2C);
+        openReleasesBtn.setOnClickListener(v -> openUrl(REPO_RELEASES_URL));
+        LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        b2Lp.rightMargin = dp(6);
+        linkRow.addView(openReleasesBtn, b2Lp);
+
+        Button refreshBtn = makeSmallButton("Refresh", 0xFF241E17, 0xFFCBB68E, 0xFF5D4826);
+        refreshBtn.setOnClickListener(v -> fetchChangelog(true));
+        linkRow.addView(refreshBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        updatesContent.addView(linkRow, linkRowLp);
+
+        changelogText = new TextView(this);
+        changelogText.setText("Tap Refresh to load CHANGELOG.md from GitHub.");
+        changelogText.setTextColor(0xFFEAE0CE);
+        changelogText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        changelogText.setTypeface(Typeface.MONOSPACE);
+        changelogText.setLineSpacing(dp(2), 1.08f);
+        changelogText.setTextIsSelectable(true);
+        changelogText.setPadding(dp(10), dp(8), dp(10), dp(8));
+        GradientDrawable logBg = new GradientDrawable();
+        logBg.setColor(0xFF14110D);
+        logBg.setCornerRadius(dp(8));
+        logBg.setStroke(dp(1), 0xFF473A26);
+        changelogText.setBackground(logBg);
+        updatesContent.addView(changelogText, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        updatesCard.addView(updatesContent, updContentLp);
+        root.addView(updatesCard, updCardLp);
+
         setContentView(scroll);
     }
 
@@ -290,6 +391,138 @@ public class MainActivity extends Activity {
             advancedHeaderTitle.setText((expanded ? "▾ " : "▸ ")
                     + "Advanced — Only touch if you know what you're doing");
         }
+    }
+
+    private void toggleUpdatesSection() {
+        updatesExpanded = !updatesExpanded;
+        if (updatesContent != null) {
+            updatesContent.setVisibility(updatesExpanded ? View.VISIBLE : View.GONE);
+        }
+        if (updatesHeaderTitle != null) {
+            updatesHeaderTitle.setText((updatesExpanded ? "▾ " : "▸ ")
+                    + "Updates & Changelog (" + getAppVersionLabel() + ")");
+        }
+        if (updatesExpanded && cachedChangelog == null && !changelogLoading) {
+            fetchChangelog(false);
+        }
+    }
+
+    private String getAppVersionLabel() {
+        try {
+            String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (name != null && !name.isEmpty()) return "v" + name;
+        } catch (Throwable ignored) {}
+        return "installed";
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable t) {
+            toast("No browser found to open link.");
+        }
+    }
+
+    private void fetchChangelog(boolean forceRefresh) {
+        if (changelogLoading) return;
+        if (!forceRefresh && cachedChangelog != null) {
+            if (changelogText != null) changelogText.setText(cachedChangelog);
+            return;
+        }
+        changelogLoading = true;
+        if (changelogText != null) {
+            changelogText.setText("Fetching CHANGELOG.md from GitHub...");
+        }
+        Thread t = new Thread(() -> {
+            String result;
+            boolean ok = false;
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(REPO_CHANGELOG_RAW_URL);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("User-Agent", "LexiconLens");
+                int code = conn.getResponseCode();
+                if (code >= 200 && code < 300) {
+                    InputStream is = conn.getInputStream();
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[4096];
+                    int n;
+                    int maxBytes = 64 * 1024;
+                    while ((n = is.read(buf)) != -1 && bos.size() < maxBytes) {
+                        bos.write(buf, 0, Math.min(n, maxBytes - bos.size()));
+                    }
+                    is.close();
+                    String md = new String(bos.toByteArray(), StandardCharsets.UTF_8).trim();
+                    result = cleanMarkdownForDisplay(md);
+                    ok = !result.isEmpty();
+                } else {
+                    result = "Couldn't load CHANGELOG.md (HTTP " + code + ").\nTap \"CHANGELOG.md\" or \"Releases\" above to view online.";
+                }
+            } catch (Throwable err) {
+                result = "Offline or GitHub unreachable.\nTap \"CHANGELOG.md\" or \"Releases\" above to view online.";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            final String display = result;
+            final boolean fetchedOk = ok;
+            runOnUiThread(() -> {
+                changelogLoading = false;
+                if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) {
+                    return;
+                }
+                if (fetchedOk) {
+                    cachedChangelog = display;
+                }
+                if (changelogText != null) {
+                    changelogText.setText(display);
+                }
+            });
+        }, "changelog-fetch");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static String cleanMarkdownForDisplay(String md) {
+        if (md == null) return "";
+        String[] lines = md.replace("\r\n", "\n").split("\n");
+        StringBuilder sb = new StringBuilder();
+        for (String raw : lines) {
+            String line = raw.trim();
+            if (line.isEmpty()) {
+                sb.append('\n');
+                continue;
+            }
+            if (line.startsWith("# ")) {
+                continue; // omit top-level "# Changelog" heading inside card
+            } else if (line.startsWith("## ")) {
+                if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
+                sb.append(line.substring(3).replace("[", "").replace("]", "")).append('\n');
+                continue;
+            } else if (line.startsWith("- ")) {
+                line = "• " + line.substring(2);
+            }
+            line = line.replace("**", "").replace("`", "");
+            sb.append(line).append('\n');
+        }
+        return sb.toString().replaceAll("\\n{3,}", "\n\n").trim();
+    }
+
+    private Button makeSmallButton(String text, int bgColor, int fgColor, int strokeColor) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(fgColor);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        b.setPadding(dp(8), dp(6), dp(8), dp(6));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(1), strokeColor);
+        b.setBackground(bg);
+        return b;
     }
 
     private void addLabel(LinearLayout parent, String text) {
