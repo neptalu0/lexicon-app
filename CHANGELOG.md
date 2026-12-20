@@ -2,6 +2,12 @@
 
 All notable changes to **Lexicon Lens** (`dev.lexiconlens`). Releases ship as a single universal pure-Java/DEX APK (works on `arm64-v8a`, `armeabi-v7a`, and `x86`/`x86_64`, Android 8.0+).
 
+## [v1.2.6] — 2026-12-20
+- **Offline Manual Anagram Solver (No API needed):** Added a collapsible **`No API? Manual Anagram Solver (Basic)`** card backed by a bundled `enable1` wordlist (`assets/words.txt.gz`, 170,398 filtered 3–16 letter words, ~435 KB compressed).
+- **`QU`-aware & app-switch friendly:** Auto-saves typed board letters (`manual_board_draft`) across app switches (`onPause` / `Calculate Words`), treats `Q` / `QU` as indivisible Bookworm tiles, and returns the top 40 longest matches.
+- **Intentionally basic (no damage math):** Manual mode omits heart damage, gem bonuses, hazards, potions, treasures, and enemy effects because it cannot see the board.
+- **Docs:** Added a short **Manual Mode vs Vision API** comparison in `README.md` highlighting why a vision API (e.g. NanoGPT, OpenRouter, or a local VLM) is the full experience.
+
 ## [v1.2.5] — 2026-12-20
 - **In-app Updates & Changelog dropdown:** Added a collapsible **`Updates & Changelog`** card in the app that displays the installed version, fetches this `CHANGELOG.md` straight from GitHub on expand (with a `Refresh` button), and links directly to `CHANGELOG.md` and **Releases**.
 - **Simpler `README.md`:** Moved detailed release history out of `README.md` into `CHANGELOG.md` and GitHub Release notes.

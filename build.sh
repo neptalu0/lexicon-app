@@ -20,6 +20,8 @@ aapt2 link \
     --manifest "$ROOT/AndroidManifest.xml" \
     --java "$BUILD/gen" \
     --auto-add-overlay \
+    -A "$ROOT/assets" \
+    -0 gz \
     "$BUILD/res_compiled/resources.zip"
 
 echo "[3/6] Compiling Java sources with javac..."

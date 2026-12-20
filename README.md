@@ -6,13 +6,26 @@ Lightweight Android floating overlay (`dev.lexiconlens`) for **Bookworm Adventur
 
 1. Download the latest APK from [**GitHub Releases**](https://github.com/neptalu0/lexicon-app/releases/latest) (single universal APK — works on `arm64-v8a`, `armeabi-v7a`, and `x86`/`x86_64`, Android 8.0+).
 2. Install it on your phone (allow *Install unknown apps* if prompted).
-3. Open **Lexicon Lens**, enter your OpenAI-compatible **Base URL**, optional **API Key**, and **Vision Model**.
-4. Tap **Start Floating Overlay**, allow *Display over other apps* and screen capture, then launch the game.
+3. Open **Lexicon Lens** — either configure an OpenAI-compatible vision API (**Base URL**, optional **API Key**, **Vision Model**) *or* expand **No API? Manual Anagram Solver (Basic)** to play offline without a key.
+4. For overlay scanning, tap **Start Floating Overlay**, allow *Display over other apps* and screen capture, then launch the game.
 
 > Release APKs are signed with a local debug key (`debug.keystore`). Switching between prebuilt releases and self-compiled APKs requires uninstalling the other copy first.
 
+## Manual Mode vs Vision API
+
+No API key? You can still type your 16 tiles by hand (letters auto-save across app switches), though it only acts as a basic longest-word anagram solver.
+
+| Feature | Manual Mode (Offline) | Vision API Overlay |
+| :--- | :--- | :--- |
+| Cost / Setup | Free, zero setup | Needs an OpenAI-compatible vision API (e.g. [NanoGPT](https://nano-gpt.com), OpenRouter, or a local VLM) |
+| Board Input | Type letters manually & switch apps | One-tap live screenshot scan |
+| Word Lookup | Basic `QU`-aware longest words | Validated board words + tile highlights |
+| Gems, Hazards & Effects | Not available | Detected from screen (`FX:` chips, potions, armor, shields) |
+| Heart Damage Math | Not available | Full PopCap quarter-heart estimates & ranges |
+
 ## How to Use
 
+- **No API:** Expand **`No API? Manual Anagram Solver (Basic)`**, type your board letters (auto-saved if you switch back to the game), and tap **`Calculate Words`**.
 - **Tap** the floating icon to view or hide your last result and **Scan Log**.
 - **Tap `Scan`** (or **long-press** the icon) to capture a fresh frame.
 - **Tap a word card** to highlight its tiles; **hold** to copy the word; **drag the icon** to `✕` to close.

@@ -61,6 +61,13 @@ public class MainActivity extends Activity {
     private String cachedChangelog = null;
     private TextView statusText;
     private Button toggleBtn;
+    private LinearLayout manualContent;
+    private TextView manualHeaderTitle;
+    private EditText manualLettersInput;
+    private TextView manualResultsText;
+    private Button manualCalcBtn;
+    private boolean manualExpanded = false;
+    private boolean manualSolving = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,6 +81,14 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updateStatus();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (manualLettersInput != null) {
+            saveManualDraft(manualLettersInput.getText().toString());
+        }
     }
 
     private void buildUi() {
@@ -121,6 +136,104 @@ public class MainActivity extends Activity {
         addLabel(root, "Vision Model");
         modelInput = makeInput("gpt-4o-mini", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         root.addView(modelInput);
+
+        // Quick manual-mode card for users without a vision API key (basic anagram solver only).
+        LinearLayout manualCard = new LinearLayout(this);
+        manualCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable manBg = new GradientDrawable();
+        manBg.setColor(0xFF1D1A15);
+        manBg.setCornerRadius(dp(10));
+        manBg.setStroke(dp(1), 0xFF6B5836);
+        manualCard.setBackground(manBg);
+        manualCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams manCardLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        manCardLp.topMargin = dp(16);
+
+        LinearLayout manualHeader = new LinearLayout(this);
+        manualHeader.setOrientation(LinearLayout.VERTICAL);
+
+        manualHeaderTitle = new TextView(this);
+        manualHeaderTitle.setText("▸ No API? Manual Anagram Solver (Basic)");
+        manualHeaderTitle.setTextColor(0xFFF7D694);
+        manualHeaderTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        manualHeaderTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        manualHeader.addView(manualHeaderTitle);
+
+        TextView manualHeaderSub = new TextView(this);
+        manualHeaderSub.setText("Type board letters by hand (longest words only — no damage math, gems, or buffs).");
+        manualHeaderSub.setTextColor(0xFFB5A27D);
+        manualHeaderSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        manualHeaderSub.setPadding(0, dp(2), 0, 0);
+        manualHeader.addView(manualHeaderSub);
+
+        manualHeader.setOnClickListener(v -> toggleManualSection());
+        manualCard.addView(manualHeader);
+
+        manualContent = new LinearLayout(this);
+        manualContent.setOrientation(LinearLayout.VERTICAL);
+        manualContent.setVisibility(View.GONE);
+        LinearLayout.LayoutParams manContentLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        manContentLp.topMargin = dp(10);
+
+        TextView manualHint = new TextView(this);
+        manualHint.setText("Enter your 16 board tiles (spaces/newlines optional; type Q or QU for the Qu tile). Your letters auto-save while you switch back to the game.\n\nNote: Damage hearts, gems, hazards, potions, treasures, and enemy effects are NOT calculated in manual mode — connect a vision API (e.g. NanoGPT, OpenRouter, or local VLM) for live screen scanning & full tactical scoring.");
+        manualHint.setTextColor(0xFFCBB68E);
+        manualHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        manualHint.setPadding(0, 0, 0, dp(8));
+        manualContent.addView(manualHint);
+
+        manualLettersInput = makeInput("e.g. IEMU KRLG ELDO OOUI",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        manualLettersInput.setMinLines(2);
+        manualLettersInput.setGravity(Gravity.TOP | Gravity.START);
+        manualLettersInput.setTypeface(Typeface.MONOSPACE);
+        manualContent.addView(manualLettersInput);
+
+        LinearLayout manBtnRow = new LinearLayout(this);
+        manBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams manBtnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        manBtnLp.topMargin = dp(8);
+
+        manualCalcBtn = makeSmallButton("Calculate Words", 0xFFF0B849, 0xFF1A140E, 0xFFF7D694);
+        manualCalcBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        manualCalcBtn.setOnClickListener(v -> runManualSolver());
+        LinearLayout.LayoutParams calcLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        calcLp.rightMargin = dp(6);
+        manBtnRow.addView(manualCalcBtn, calcLp);
+
+        Button manualClearBtn = makeSmallButton("Clear", 0xFF2F261C, 0xFFCBB68E, 0xFF5D4826);
+        manualClearBtn.setOnClickListener(v -> {
+            manualLettersInput.setText("");
+            manualResultsText.setText("Type board letters above, then tap Calculate Words.");
+            saveManualDraft("");
+        });
+        manBtnRow.addView(manualClearBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        manualContent.addView(manBtnRow, manBtnLp);
+
+        manualResultsText = new TextView(this);
+        manualResultsText.setText("Type board letters above, then tap Calculate Words.");
+        manualResultsText.setTextColor(0xFFEAE0CE);
+        manualResultsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        manualResultsText.setTypeface(Typeface.MONOSPACE);
+        manualResultsText.setLineSpacing(dp(2), 1.1f);
+        manualResultsText.setTextIsSelectable(true);
+        manualResultsText.setPadding(dp(10), dp(8), dp(10), dp(8));
+        GradientDrawable manResBg = new GradientDrawable();
+        manResBg.setColor(0xFF14110D);
+        manResBg.setCornerRadius(dp(8));
+        manResBg.setStroke(dp(1), 0xFF473A26);
+        manualResultsText.setBackground(manResBg);
+        LinearLayout.LayoutParams manResLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        manResLp.topMargin = dp(8);
+        manualContent.addView(manualResultsText, manResLp);
+
+        manualCard.addView(manualContent, manContentLp);
+        root.addView(manualCard, manCardLp);
 
         addLabel(root, "Max Screenshot Width (px, 512–2400)");
         maxWidthInput = makeInput("1280", InputType.TYPE_CLASS_NUMBER);
@@ -573,6 +686,79 @@ public class MainActivity extends Activity {
         maxTokensInput.setText(String.valueOf(Prefs.getMaxTokens(this)));
         temperatureInput.setText(String.valueOf(Prefs.getTemperature(this)));
         promptInput.setText(Prefs.getPrompt(this));
+        if (manualLettersInput != null) {
+            String draft = Prefs.of(this).getString("manual_board_draft", "");
+            manualLettersInput.setText(draft);
+        }
+    }
+
+    private void saveManualDraft(String text) {
+        Prefs.of(this).edit().putString("manual_board_draft", text == null ? "" : text).apply();
+    }
+
+    private void toggleManualSection() {
+        manualExpanded = !manualExpanded;
+        if (manualContent != null) {
+            manualContent.setVisibility(manualExpanded ? View.VISIBLE : View.GONE);
+        }
+        if (manualHeaderTitle != null) {
+            manualHeaderTitle.setText((manualExpanded ? "▾ " : "▸ ")
+                    + "No API? Manual Anagram Solver (Basic)");
+        }
+    }
+
+    private void runManualSolver() {
+        if (manualSolving) return;
+        final String raw = manualLettersInput != null ? manualLettersInput.getText().toString() : "";
+        saveManualDraft(raw);
+        if (AnagramSolver.parseBoardTiles(raw).size() < 3) {
+            if (manualResultsText != null) {
+                manualResultsText.setText("Enter at least 3 letters (e.g. IEMU KRLG ELDO OOUI).");
+            }
+            return;
+        }
+        manualSolving = true;
+        if (manualCalcBtn != null) manualCalcBtn.setEnabled(false);
+        if (manualResultsText != null) manualResultsText.setText("Searching offline dictionary...");
+
+        Thread t = new Thread(() -> {
+            String output;
+            try {
+                java.util.List<String> dict = AnagramSolver.loadDictionary(getAssets().open("words.txt.gz"));
+                AnagramSolver.Result res = AnagramSolver.solve(raw, dict, 40);
+                StringBuilder sb = new StringBuilder();
+                sb.append("Tiles (").append(res.tiles.size()).append("): ");
+                for (int i = 0; i < res.tiles.size(); i++) {
+                    if (i > 0) sb.append(' ');
+                    sb.append(res.tiles.get(i));
+                }
+                sb.append('\n');
+                if (res.words.isEmpty()) {
+                    sb.append("\nNo 3+ letter words found.");
+                } else {
+                    sb.append("Found ").append(res.totalMatches)
+                            .append(" words (showing top ").append(res.words.size())
+                            .append(" longest; no dmg/gems/buffs):\n\n");
+                    for (int i = 0; i < res.words.size(); i++) {
+                        String w = res.words.get(i);
+                        sb.append(i + 1).append(". ").append(w)
+                                .append(" (").append(w.length()).append("L)\n");
+                    }
+                }
+                output = sb.toString().trim();
+            } catch (Throwable err) {
+                output = "Solver error: " + (err.getMessage() != null ? err.getMessage() : err.toString());
+            }
+            final String text = output;
+            runOnUiThread(() -> {
+                manualSolving = false;
+                if (isFinishing() || (Build.VERSION.SDK_INT >= 17 && isDestroyed())) return;
+                if (manualCalcBtn != null) manualCalcBtn.setEnabled(true);
+                if (manualResultsText != null) manualResultsText.setText(text);
+            });
+        }, "manual-anagram");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void saveValues() {
