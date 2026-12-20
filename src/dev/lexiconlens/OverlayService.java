@@ -15,6 +15,7 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -37,7 +38,9 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.WindowMetrics;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.ImageView;
@@ -154,6 +157,7 @@ public class OverlayService extends Service {
     }
 
     private View panelView;
+    private ScrollView panelScroll;
     private WindowManager.LayoutParams panelParams;
     private TextView panelTitle;
     private TextView panelStatus;
@@ -181,6 +185,10 @@ public class OverlayService extends Service {
     private volatile int screenWidth;
     private volatile int screenHeight;
     private volatile int screenDpi;
+    private volatile int insetLeft;
+    private volatile int insetTop;
+    private volatile int insetRight;
+    private volatile int insetBottom;
     private volatile int lastCapturedContentW;
     private volatile int lastCapturedContentH;
     private volatile long lastCapturedResizeAtMs;
@@ -337,16 +345,29 @@ public class OverlayService extends Service {
     private void updateDisplayMetrics() {
         int dpi = getResources().getConfiguration().densityDpi;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Rect bounds = windowManager.getMaximumWindowMetrics().getBounds();
+            WindowMetrics metrics = windowManager.getMaximumWindowMetrics();
+            Rect bounds = metrics.getBounds();
             screenWidth = Math.max(1, bounds.width());
             screenHeight = Math.max(1, bounds.height());
             screenDpi = Math.max(120, dpi > 0 ? dpi : getResources().getDisplayMetrics().densityDpi);
+            Insets safe = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                    WindowInsets.Type.navigationBars() | WindowInsets.Type.displayCutout());
+            insetLeft = safe.left;
+            insetTop = safe.top;
+            insetRight = safe.right;
+            insetBottom = safe.bottom;
         } else {
             DisplayMetrics dm = new DisplayMetrics();
             windowManager.getDefaultDisplay().getRealMetrics(dm);
+            DisplayMetrics appDm = new DisplayMetrics();
+            windowManager.getDefaultDisplay().getMetrics(appDm);
             screenWidth = Math.max(1, dm.widthPixels);
             screenHeight = Math.max(1, dm.heightPixels);
             screenDpi = Math.max(120, dpi > 0 ? dpi : dm.densityDpi);
+            insetLeft = 0;
+            insetTop = 0;
+            insetRight = Math.max(0, screenWidth - appDm.widthPixels);
+            insetBottom = Math.max(0, screenHeight - appDm.heightPixels);
         }
     }
 
@@ -395,14 +416,28 @@ public class OverlayService extends Service {
             final int dpi = screenDpi;
             captureHandler.post(() -> resizeVirtualDisplay(w, h, dpi));
             if (bubbleView != null && bubbleParams != null) {
-                bubbleParams.x = clamp(bubbleParams.x, 0, Math.max(0, screenWidth - dp(56)));
-                bubbleParams.y = clamp(bubbleParams.y, dp(24), Math.max(dp(24), screenHeight - dp(80)));
+                bubbleParams.x = clamp(bubbleParams.x, insetLeft,
+                        Math.max(insetLeft, screenWidth - insetRight - dp(56)));
+                bubbleParams.y = clamp(bubbleParams.y, Math.max(dp(24), insetTop),
+                        Math.max(Math.max(dp(24), insetTop), screenHeight - insetBottom - dp(56) - dp(12)));
                 try { windowManager.updateViewLayout(bubbleView, bubbleParams); } catch (Throwable ignored) {}
             }
             if (panelView != null && panelParams != null) {
-                panelParams.width = Math.min(dp(390), screenWidth - dp(24));
-                panelParams.x = clamp(panelParams.x, 0, Math.max(0, screenWidth - panelParams.width));
-                panelParams.y = clamp(panelParams.y, 0, Math.max(0, screenHeight - dp(80)));
+                int availW = Math.max(dp(180), screenWidth - insetLeft - insetRight - dp(24));
+                int safeH = Math.max(dp(180), screenHeight - insetTop - insetBottom);
+                if (panelScroll != null) {
+                    LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) panelScroll.getLayoutParams();
+                    int newH = Math.min(dp(300), Math.max(dp(120), (safeH * 3) / 5));
+                    if (slp != null && slp.height != newH) {
+                        slp.height = newH;
+                        panelScroll.setLayoutParams(slp);
+                    }
+                }
+                panelParams.width = Math.min(dp(390), availW);
+                panelParams.x = clamp(panelParams.x, insetLeft,
+                        Math.max(insetLeft, screenWidth - insetRight - panelParams.width));
+                panelParams.y = clamp(panelParams.y, Math.max(dp(8), insetTop),
+                        Math.max(Math.max(dp(8), insetTop), screenHeight - insetBottom - dp(80)));
                 try { windowManager.updateViewLayout(panelView, panelParams); } catch (Throwable ignored) {}
             }
             updateDismissPosition();
@@ -519,8 +554,9 @@ public class OverlayService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         bubbleParams.gravity = Gravity.TOP | Gravity.START;
-        bubbleParams.x = Math.max(0, screenWidth - size - dp(16));
-        bubbleParams.y = Math.max(dp(40), screenHeight / 3);
+        bubbleParams.x = Math.max(insetLeft, screenWidth - insetRight - size - dp(16));
+        bubbleParams.y = Math.max(Math.max(dp(40), insetTop),
+                Math.min(screenHeight / 3, screenHeight - insetBottom - size - dp(16)));
 
         // Bottom dismiss target (Messenger-style drag-to-close)
         int dismissSize = dp(64);
@@ -552,8 +588,9 @@ public class OverlayService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         dismissParams.gravity = Gravity.TOP | Gravity.START;
-        dismissParams.x = Math.max(0, (screenWidth - dismissSize) / 2);
-        dismissParams.y = Math.max(0, screenHeight - dismissSize - dp(36));
+        dismissParams.x = Math.max(insetLeft,
+                insetLeft + (screenWidth - insetLeft - insetRight - dismissSize) / 2);
+        dismissParams.y = Math.max(insetTop, screenHeight - insetBottom - dismissSize - dp(24));
         dismissView = dismissWrap;
         dismissView.setVisibility(View.GONE);
         windowManager.addView(dismissView, dismissParams);
@@ -595,8 +632,10 @@ public class OverlayService extends Service {
                             }
                         }
                         if (dragged) {
-                            bubbleParams.x = clamp(startX + dx, 0, Math.max(0, screenWidth - size));
-                            bubbleParams.y = clamp(startY + dy, 0, Math.max(0, screenHeight - size));
+                            bubbleParams.x = clamp(startX + dx, insetLeft,
+                                    Math.max(insetLeft, screenWidth - insetRight - size));
+                            bubbleParams.y = clamp(startY + dy, insetTop,
+                                    Math.max(insetTop, screenHeight - insetBottom - size));
                             boolean isOver = isBubbleOverDismissTarget(size);
                             if (isOver != overDismissTarget) {
                                 overDismissTarget = isOver;
@@ -742,9 +781,9 @@ public class OverlayService extends Service {
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         panelParams.x = clamp(startX + Math.round(event.getRawX() - touchX),
-                                0, Math.max(0, screenWidth - dp(120)));
+                                insetLeft, Math.max(insetLeft, screenWidth - insetRight - dp(120)));
                         panelParams.y = clamp(startY + Math.round(event.getRawY() - touchY),
-                                0, Math.max(0, screenHeight - dp(80)));
+                                insetTop, Math.max(insetTop, screenHeight - insetBottom - dp(80)));
                         try { windowManager.updateViewLayout(panelView, panelParams); } catch (Throwable ignored) {}
                         return true;
                 }
@@ -822,13 +861,16 @@ public class OverlayService extends Service {
 
         scroll.addView(scrollContent);
 
+        panelScroll = scroll;
+        int safeH = Math.max(dp(180), screenHeight - insetTop - insetBottom);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                Math.min(dp(300), (screenHeight * 3) / 5)
+                Math.min(dp(300), Math.max(dp(120), (safeH * 3) / 5))
         );
         panel.addView(scroll, scrollLp);
 
-        int panelW = Math.min(dp(390), screenWidth - dp(24));
+        int availW = Math.max(dp(180), screenWidth - insetLeft - insetRight - dp(24));
+        int panelW = Math.min(dp(390), availW);
         panelParams = new WindowManager.LayoutParams(
                 panelW,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -838,8 +880,8 @@ public class OverlayService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         panelParams.gravity = Gravity.TOP | Gravity.START;
-        panelParams.x = dp(12);
-        panelParams.y = dp(12);
+        panelParams.x = insetLeft + dp(12);
+        panelParams.y = Math.max(dp(12), insetTop + dp(8));
 
         panelView = panel;
         panelView.setVisibility(View.GONE);
@@ -1727,8 +1769,9 @@ public class OverlayService extends Service {
     private void updateDismissPosition() {
         if (dismissView == null || dismissParams == null) return;
         int dSize = dismissParams.width;
-        dismissParams.x = Math.max(0, (screenWidth - dSize) / 2);
-        dismissParams.y = Math.max(0, screenHeight - dSize - dp(36));
+        dismissParams.x = Math.max(insetLeft,
+                insetLeft + (screenWidth - insetLeft - insetRight - dSize) / 2);
+        dismissParams.y = Math.max(insetTop, screenHeight - insetBottom - dSize - dp(24));
         try { windowManager.updateViewLayout(dismissView, dismissParams); } catch (Throwable ignored) {}
     }
 

@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.projection.MediaProjectionManager;
@@ -18,6 +19,7 @@ import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -95,11 +97,17 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xFF14110D);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(36), dp(20), dp(28));
+        final int padL = dp(20);
+        final int padT = dp(24);
+        final int padR = dp(20);
+        final int padB = dp(28);
+        root.setPadding(padL, padT + dp(12), padR, padB);
         scroll.addView(root);
+        applySystemBarInsets(scroll, root, padL, padT, padR, padB);
 
         TextView title = new TextView(this);
         title.setText("Lexicon Lens");
@@ -469,6 +477,38 @@ public class MainActivity extends Activity {
         root.addView(updatesCard, updCardLp);
 
         setContentView(scroll);
+        scroll.requestApplyInsets();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applySystemBarInsets(View host, View target, int baseL, int baseT, int baseR, int baseB) {
+        host.setOnApplyWindowInsetsListener((v, insets) -> {
+            int left = 0;
+            int top = 0;
+            int right = 0;
+            int bottom = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars()
+                                | WindowInsets.Type.displayCutout()
+                                | WindowInsets.Type.ime());
+                left = bars.left;
+                top = bars.top;
+                right = bars.right;
+                bottom = bars.bottom;
+            } else {
+                left = insets.getSystemWindowInsetLeft();
+                top = insets.getSystemWindowInsetTop();
+                right = insets.getSystemWindowInsetRight();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            target.setPadding(
+                    baseL + left,
+                    baseT + Math.max(dp(12), top),
+                    baseR + right,
+                    baseB + bottom);
+            return insets;
+        });
     }
 
     private void onAdvancedHeaderClicked() {

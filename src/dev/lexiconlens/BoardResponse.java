@@ -271,7 +271,6 @@ public final class BoardResponse {
             List<Play> valid = new ArrayList<>();
             List<Play> invalid = new ArrayList<>();
             Set<String> seenWords = new HashSet<>();
-            boolean anyScore = false;
 
             JSONArray playsArr = root.optJSONArray("plays");
             if (playsArr != null) {
@@ -293,7 +292,6 @@ public final class BoardResponse {
                         hearts = parseHeartsValue(o, dmg);
                         if (o.has("score") && !o.isNull("score")) {
                             score = o.optInt("score", -1);
-                            if (score >= 0) anyScore = true;
                         }
                     } else if (elem instanceof String) {
                         word = ((String) elem).trim();
@@ -345,6 +343,16 @@ public final class BoardResponse {
                         } else if (hearts > 0) {
                             estimated = true;
                         }
+                        // Local board validation confirmed this play is on the board — suppress
+                        // bogus LLM "invalid" notes or "0" dmg labels so they don't contradict the card.
+                        if (hearts > 0 || calc.baseQuarters > 0) {
+                            if (isBogusInvalidNote(note)) {
+                                note = "";
+                            }
+                            if (isZeroDmgLabel(dmg)) {
+                                dmg = "";
+                            }
+                        }
                         valid.add(new Play(
                                 word, note, dmg, hearts, estimated, heartsMin, heartsMax, breakdown, score, i,
                                 true, "", mr.tileIndices, specialTags, usesGem, usesHazard
@@ -363,17 +371,21 @@ public final class BoardResponse {
                 return null;
             }
 
-            final boolean sortByScore = anyScore;
+            // Sort deterministically by computed damage (quarter-hearts) descending first,
+            // then word length descending, then LLM score / original order as tie-breakers.
             Collections.sort(valid, new Comparator<Play>() {
                 @Override
                 public int compare(Play a, Play b) {
-                    if (sortByScore && a.score != b.score) {
-                        return Integer.compare(b.score, a.score);
-                    }
                     int qa = a.heartsInQuarters();
                     int qb = b.heartsInQuarters();
                     if (qa != qb) {
                         return Integer.compare(qb, qa);
+                    }
+                    if (a.word.length() != b.word.length()) {
+                        return Integer.compare(b.word.length(), a.word.length());
+                    }
+                    if (a.score != b.score) {
+                        return Integer.compare(b.score, a.score);
                     }
                     return Integer.compare(a.aiOrder, b.aiOrder);
                 }
@@ -415,6 +427,28 @@ public final class BoardResponse {
             sb.append('\n');
         }
         return sb.toString().trim();
+    }
+
+    private static boolean isBogusInvalidNote(String note) {
+        if (note == null || note.isEmpty()) return false;
+        String n = note.trim().toLowerCase(Locale.US);
+        return n.equals("invalid")
+                || n.equals("not valid")
+                || n.equals("unplayable")
+                || n.equals("not on board")
+                || n.equals("impossible")
+                || n.equals("cannot form")
+                || n.equals("missing letter")
+                || n.startsWith("invalid:")
+                || n.startsWith("invalid ")
+                || n.startsWith("invalid(")
+                || n.startsWith("invalid -");
+    }
+
+    private static boolean isZeroDmgLabel(String dmg) {
+        if (dmg == null || dmg.isEmpty()) return false;
+        String d = dmg.trim().toLowerCase(Locale.US);
+        return d.equals("0") || d.equals("~0") || d.equals("0.0") || d.equals("none") || d.equals("n/a");
     }
 
     public static String formatHearts(int quarters) {
