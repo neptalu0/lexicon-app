@@ -1,5 +1,7 @@
 # Lexicon Lens
 
+![demo image](https://i.ibb.co/4Zv5NL9p/Screenshot-2026-12-20-19-10-39-392-ph-eendor-bookwormadventures.jpg)
+
 Lightweight Android floating overlay (`dev.lexiconlens`) for **Bookworm Adventures** — best used with [eendor's Android port of Bookworm Adventures](https://github.com/eendor/bookworm-adventures-android-recomp).
 
 ## Easy Install
