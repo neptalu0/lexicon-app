@@ -42,6 +42,51 @@ public final class AnagramSolver {
         }
     }
 
+    public static final class TileMatch {
+        public final String word;
+        public final Set<Integer> matchedIndices;
+
+        public TileMatch(String word, Set<Integer> matchedIndices) {
+            this.word = word;
+            this.matchedIndices = matchedIndices;
+        }
+    }
+
+    public static Set<Integer> matchWordToTiles(String word, List<String> tiles) {
+        Set<Integer> matched = new HashSet<>();
+        if (word == null || tiles == null || tiles.isEmpty()) return matched;
+        String w = word.trim().toUpperCase(Locale.US);
+        boolean[] used = new boolean[tiles.size()];
+        for (int i = 0; i < w.length(); i++) {
+            char c = w.charAt(i);
+            int pick = -1;
+            if (c == 'Q' && i + 1 < w.length() && w.charAt(i + 1) == 'U') {
+                for (int t = 0; t < tiles.size(); t++) {
+                    if (!used[t] && "QU".equals(tiles.get(t))) {
+                        pick = t;
+                        break;
+                    }
+                }
+                i++;
+            } else {
+                String ch = String.valueOf(c);
+                for (int t = 0; t < tiles.size(); t++) {
+                    if (!used[t] && ch.equals(tiles.get(t))) {
+                        pick = t;
+                        break;
+                    }
+                }
+            }
+            if (pick < 0) {
+                matched.clear();
+                return matched;
+            }
+            used[pick] = true;
+            matched.add(pick);
+        }
+        return matched;
+    }
+
     public static final class Result {
         public final List<String> tiles;
         public final List<String> words;

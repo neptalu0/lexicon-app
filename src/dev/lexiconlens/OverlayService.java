@@ -63,6 +63,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class OverlayService extends Service {
     public static final String ACTION_START = "dev.lexiconlens.action.START";
+    public static final String ACTION_START_MANUAL = "dev.lexiconlens.action.START_MANUAL";
     public static final String ACTION_STOP = "dev.lexiconlens.action.STOP";
     public static final String EXTRA_RESULT_CODE = "result_code";
     public static final String EXTRA_DATA = "data";
@@ -71,6 +72,7 @@ public class OverlayService extends Service {
     private static final int NOTIF_ID = 1001;
 
     private static volatile boolean running = false;
+    private static volatile boolean captureActive = false;
 
     private WindowManager windowManager;
     private DisplayManager displayManager;
@@ -167,8 +169,10 @@ public class OverlayService extends Service {
     private TextView sentImageToggle;
     private ImageView sentImageView;
     private TextView toggleRawBtn;
+    private TextView manualBtn;
     private TextView logBtn;
     private TextView scanBtn;
+    private TextView copyBtn;
 
     private final List<ScanEntry> scanHistory = new ArrayList<>();
     private BoardResponse lastBoard;
@@ -179,7 +183,14 @@ public class OverlayService extends Service {
     private byte[] currentPreviewSource;
     private boolean showRawMode = false;
     private boolean showLogMode = false;
+    private boolean showManualMode = false;
+    private boolean manualSolving = false;
     private int selectedPlayIndex = 0;
+    private int selectedManualWordIndex = -1;
+    private final List<String> manualTiles = new ArrayList<>();
+    private AnagramSolver.Result lastManualResult = null;
+    private String lastManualGameLabel = "";
+    private String manualStatusNote = "";
 
     private final AtomicBoolean busy = new AtomicBoolean(false);
     private volatile int screenWidth;
@@ -201,6 +212,10 @@ public class OverlayService extends Service {
         return running;
     }
 
+    public static boolean hasCapture() {
+        return running && captureActive;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -213,6 +228,7 @@ public class OverlayService extends Service {
         captureHandler = new Handler(captureThread.getLooper());
         networkExecutor = Executors.newSingleThreadExecutor();
         createNotificationChannel();
+        loadManualDraftIntoTiles();
     }
 
     @Override
@@ -227,6 +243,24 @@ public class OverlayService extends Service {
             return START_NOT_STICKY;
         }
 
+        if (ACTION_START_MANUAL.equals(action)) {
+            teardownProjection();
+            captureActive = false;
+            startForegroundWithType(false);
+            registerDisplayListener();
+            updateDisplayMetrics();
+            if (bubbleView == null) {
+                createOverlayViews();
+            }
+            updateScanButtonState();
+            running = true;
+            openManualMode();
+            if (panelView != null) {
+                panelView.setVisibility(View.VISIBLE);
+            }
+            return START_NOT_STICKY;
+        }
+
         if (ACTION_START.equals(action)) {
             int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
             Intent data = getParcelableIntent(intent, EXTRA_DATA);
@@ -236,7 +270,7 @@ public class OverlayService extends Service {
                 return START_NOT_STICKY;
             }
 
-            startForegroundWithType();
+            startForegroundWithType(true);
             teardownProjection();
             try {
                 mediaProjection = projectionManager.getMediaProjection(resultCode, data);
@@ -249,8 +283,9 @@ public class OverlayService extends Service {
                     @Override
                     public void onStop() {
                         mainHandler.post(() -> {
-                            toast("Screen capture stopped.");
-                            stopSelf();
+                            captureActive = false;
+                            updateScanButtonState();
+                            toast("Screen capture stopped — manual mode still available.");
                         });
                     }
 
@@ -274,8 +309,12 @@ public class OverlayService extends Service {
                 if (bubbleView == null) {
                     createOverlayViews();
                 }
+                captureActive = true;
+                showManualMode = false;
+                updateScanButtonState();
                 running = true;
             } catch (Throwable t) {
+                captureActive = false;
                 toast("Start error: " + t.getMessage());
                 stopSelf();
                 return START_NOT_STICKY;
@@ -292,9 +331,14 @@ public class OverlayService extends Service {
         return src.getParcelableExtra(key);
     }
 
-    private void startForegroundWithType() {
-        Notification notification = buildNotification();
-        if (Build.VERSION.SDK_INT >= 29) {
+    private void startForegroundWithType(boolean withMediaProjection) {
+        Notification notification = buildNotification(withMediaProjection);
+        if (Build.VERSION.SDK_INT >= 34) {
+            int fgsType = withMediaProjection
+                    ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    : ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            startForeground(NOTIF_ID, notification, fgsType);
+        } else if (Build.VERSION.SDK_INT >= 29 && withMediaProjection) {
             startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
         } else {
             startForeground(NOTIF_ID, notification);
@@ -308,7 +352,7 @@ public class OverlayService extends Service {
                     "Lexicon Lens Overlay",
                     NotificationManager.IMPORTANCE_LOW
             );
-            channel.setDescription("Floating button for capturing game tiles and asking an LLM.");
+            channel.setDescription("Floating overlay for offline anagram solving and optional AI vision scans.");
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.createNotificationChannel(channel);
@@ -316,7 +360,7 @@ public class OverlayService extends Service {
         }
     }
 
-    private Notification buildNotification() {
+    private Notification buildNotification(boolean withMediaProjection) {
         Intent openIntent = new Intent(this, MainActivity.class);
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) piFlags |= PendingIntent.FLAG_IMMUTABLE;
@@ -329,8 +373,10 @@ public class OverlayService extends Service {
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
 
-        b.setContentTitle("Lexicon Lens active")
-                .setContentText("Tap the floating search button to scan tiles.")
+        b.setContentTitle(withMediaProjection ? "Lexicon Lens active (AI + Manual)" : "Lexicon Lens active (Manual · No API)")
+                .setContentText(withMediaProjection
+                        ? "Tap the floating icon to scan or type tiles."
+                        : "Tap the floating icon to type tiles with the built-in keypad.")
                 .setSmallIcon(R.drawable.ic_search)
                 .setContentIntent(openPi)
                 .setOngoing(true)
@@ -427,7 +473,9 @@ public class OverlayService extends Service {
                 int safeH = Math.max(dp(180), screenHeight - insetTop - insetBottom);
                 if (panelScroll != null) {
                     LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) panelScroll.getLayoutParams();
-                    int newH = Math.min(dp(300), Math.max(dp(120), (safeH * 3) / 5));
+                    int newH = showManualMode
+                            ? Math.min(dp(380), Math.max(dp(180), safeH - dp(84)))
+                            : Math.min(dp(300), Math.max(dp(120), (safeH * 3) / 5));
                     if (slp != null && slp.height != newH) {
                         slp.height = newH;
                         panelScroll.setLayoutParams(slp);
@@ -439,6 +487,9 @@ public class OverlayService extends Service {
                 panelParams.y = clamp(panelParams.y, Math.max(dp(8), insetTop),
                         Math.max(Math.max(dp(8), insetTop), screenHeight - insetBottom - dp(80)));
                 try { windowManager.updateViewLayout(panelView, panelParams); } catch (Throwable ignored) {}
+                if (showManualMode) {
+                    renderManualView();
+                }
             }
             updateDismissPosition();
         }
@@ -468,6 +519,7 @@ public class OverlayService extends Service {
 
     private void teardownProjection() {
         unregisterDisplayListener();
+        captureActive = false;
         lastCapturedContentW = 0;
         lastCapturedContentH = 0;
         lastCapturedResizeAtMs = 0L;
@@ -604,7 +656,12 @@ public class OverlayService extends Service {
                 if (!dragged) {
                     longPressed = true;
                     bubble.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                    triggerScan();
+                    if (captureActive) {
+                        triggerScan();
+                    } else {
+                        openManualMode();
+                        if (panelView != null) panelView.setVisibility(View.VISIBLE);
+                    }
                 }
             };
 
@@ -717,10 +774,31 @@ public class OverlayService extends Service {
         scanLp.rightMargin = dp(6);
         header.addView(scanBtn, scanLp);
 
+        manualBtn = makeHeaderChip("Manual");
+        manualBtn.setOnClickListener(v -> {
+            if (showManualMode) {
+                showManualMode = false;
+                updatePanelScrollHeight();
+                if (hasAnyResult || !scanHistory.isEmpty()) {
+                    restoreActiveEntry();
+                } else {
+                    renderManualEmptyHint();
+                }
+            } else {
+                openManualMode();
+            }
+        });
+        LinearLayout.LayoutParams manBtnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        manBtnLp.rightMargin = dp(6);
+        header.addView(manualBtn, manBtnLp);
+
         logBtn = makeHeaderChip("Log");
         logBtn.setVisibility(View.GONE);
         logBtn.setOnClickListener(v -> {
             if (scanHistory.isEmpty()) return;
+            showManualMode = false;
+            updatePanelScrollHeight();
             showLogMode = !showLogMode;
             if (showLogMode) {
                 renderLogView();
@@ -737,6 +815,8 @@ public class OverlayService extends Service {
         toggleRawBtn.setVisibility(View.GONE);
         toggleRawBtn.setOnClickListener(v -> {
             if (lastBoard == null) return;
+            showManualMode = false;
+            updatePanelScrollHeight();
             showLogMode = false;
             showRawMode = !showRawMode;
             renderBoardView();
@@ -746,7 +826,7 @@ public class OverlayService extends Service {
         rawLp.rightMargin = dp(6);
         header.addView(toggleRawBtn, rawLp);
 
-        TextView copyBtn = makeHeaderChip("Copy");
+        copyBtn = makeHeaderChip("Copy");
         copyBtn.setOnClickListener(v -> {
             if (!lastResultText.isEmpty()) {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
@@ -913,24 +993,460 @@ public class OverlayService extends Service {
             if (panelView != null) panelView.setVisibility(View.VISIBLE);
             return;
         }
+        if (showManualMode) {
+            openManualMode();
+            if (panelView != null) panelView.setVisibility(View.VISIBLE);
+            return;
+        }
         if (hasAnyResult || !scanHistory.isEmpty()) {
             showLogMode = false;
             restoreActiveEntry();
             if (panelView != null) panelView.setVisibility(View.VISIBLE);
             return;
         }
-        // First tap ever (empty log): show a lightweight menu panel instead of burning a request immediately,
-        // or tap "Scan" right there (long-press the bubble anytime for instant scan).
+        if (!captureActive) {
+            openManualMode();
+            if (panelView != null) panelView.setVisibility(View.VISIBLE);
+            return;
+        }
+        // First tap ever in AI mode (empty log): show a lightweight menu panel instead of burning a request immediately,
+        // or tap "Scan" / "Manual" right there (long-press the bubble anytime for instant scan).
         lastSentJpeg = null;
         lastImageSummary = "";
         showSentImage = false;
+        renderManualEmptyHint();
+    }
+
+    private void renderManualEmptyHint() {
         showPanel(
-                "Tap Scan to capture · long-press icon anytime",
-                "No scans in this session yet.\n\n• Tap \"Scan\" above to snapshot the screen.\n• Long-press the floating search icon for a 1-step quick scan.\n• Tap the icon later to reopen or hide your last results & log."
+                "Tap Scan to capture · or Manual for offline keypad",
+                "No scans in this session yet.\n\n• Tap \"Scan\" above to snapshot the screen.\n• Tap \"Manual\" to enter the 4×4 grid with the built-in keypad (No API).\n• Long-press the floating search icon for a 1-step quick scan."
         );
     }
 
+    private void updateScanButtonState() {
+        if (scanBtn != null) {
+            scanBtn.setVisibility(captureActive ? View.VISIBLE : View.GONE);
+        }
+        if (manualBtn != null) {
+            if (!captureActive) {
+                manualBtn.setVisibility(View.GONE);
+            } else {
+                manualBtn.setVisibility(View.VISIBLE);
+                manualBtn.setText(showManualMode ? "Results" : "Manual");
+            }
+        }
+    }
+
+    private void updatePanelScrollHeight() {
+        if (panelScroll == null) return;
+        int safeH = Math.max(dp(180), screenHeight - insetTop - insetBottom);
+        LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) panelScroll.getLayoutParams();
+        int newH = showManualMode
+                ? Math.min(dp(380), Math.max(dp(180), safeH - dp(84)))
+                : Math.min(dp(300), Math.max(dp(120), (safeH * 3) / 5));
+        if (slp != null && slp.height != newH) {
+            slp.height = newH;
+            panelScroll.setLayoutParams(slp);
+        }
+    }
+
+    private void loadManualDraftIntoTiles() {
+        manualTiles.clear();
+        List<String> parsed = AnagramSolver.parseBoardTiles(Prefs.getManualDraft(this));
+        for (int i = 0; i < parsed.size() && i < 16; i++) {
+            manualTiles.add(parsed.get(i));
+        }
+    }
+
+    private void persistManualTiles() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < manualTiles.size(); i++) {
+            if (i > 0) sb.append(i % 4 == 0 ? '\n' : ' ');
+            sb.append(manualTiles.get(i));
+        }
+        Prefs.setManualDraft(this, sb.toString());
+    }
+
+    private void openManualMode() {
+        showManualMode = true;
+        showLogMode = false;
+        showRawMode = false;
+        updateScanButtonState();
+        updatePanelScrollHeight();
+        if (toggleRawBtn != null) toggleRawBtn.setVisibility(View.GONE);
+        if (sentImageSection != null) sentImageSection.setVisibility(View.GONE);
+        renderManualView();
+    }
+
+    private void onManualKeyPress(String key) {
+        if (manualTiles.size() >= 16) {
+            toast("4×4 grid full (16/16) — tap ⌫ or Clr.");
+            return;
+        }
+        manualTiles.add(key);
+        selectedManualWordIndex = -1;
+        manualStatusNote = "";
+        persistManualTiles();
+        renderManualView();
+    }
+
+    private void onManualBackspace() {
+        if (manualTiles.isEmpty()) return;
+        manualTiles.remove(manualTiles.size() - 1);
+        selectedManualWordIndex = -1;
+        manualStatusNote = "";
+        persistManualTiles();
+        renderManualView();
+    }
+
+    private void onManualClear() {
+        manualTiles.clear();
+        lastManualResult = null;
+        selectedManualWordIndex = -1;
+        manualStatusNote = "";
+        lastResultText = "";
+        persistManualTiles();
+        renderManualView();
+    }
+
+    private void runOverlayManualSolver() {
+        if (manualSolving) return;
+        if (manualTiles.size() < 3) {
+            manualStatusNote = "Enter at least 3 tiles first.";
+            renderManualView();
+            return;
+        }
+        final StringBuilder rawSb = new StringBuilder();
+        for (int i = 0; i < manualTiles.size(); i++) {
+            if (i > 0) rawSb.append(' ');
+            rawSb.append(manualTiles.get(i));
+        }
+        final String raw = rawSb.toString();
+        final String gameVer = Prefs.getGameVersion(this);
+        final String verLabel = AnagramSolver.displayLabelFor(gameVer);
+        manualSolving = true;
+        manualStatusNote = "Searching " + verLabel + " dictionary...";
+        renderManualView();
+
+        networkExecutor.execute(() -> {
+            AnagramSolver.Result res = null;
+            String err = null;
+            try {
+                String asset = AnagramSolver.assetNameFor(gameVer);
+                AnagramSolver.WordList wl = AnagramSolver.loadWordList(gameVer, getAssets().open(asset));
+                res = AnagramSolver.solve(raw, wl.words, 40);
+            } catch (Throwable t) {
+                err = t.getMessage() != null ? t.getMessage() : t.toString();
+            }
+            final AnagramSolver.Result fRes = res;
+            final String fErr = err;
+            mainHandler.post(() -> {
+                manualSolving = false;
+                if (fErr != null) {
+                    manualStatusNote = "Solver error: " + fErr;
+                } else {
+                    lastManualResult = fRes;
+                    lastManualGameLabel = verLabel;
+                    selectedManualWordIndex = (fRes != null && !fRes.words.isEmpty()) ? 0 : -1;
+                    manualStatusNote = "";
+                    updateManualCopyText();
+                }
+                if (showManualMode) {
+                    renderManualView();
+                }
+            });
+        });
+    }
+
+    private void updateManualCopyText() {
+        if (lastManualResult == null || lastManualResult.words.isEmpty()) {
+            lastResultText = "";
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("Manual (No API · ").append(lastManualGameLabel).append(")\n");
+        for (int i = 0; i < lastManualResult.words.size(); i++) {
+            String w = lastManualResult.words.get(i);
+            sb.append(i + 1).append(". ").append(w).append(" (").append(w.length()).append("L)\n");
+        }
+        lastResultText = sb.toString().trim();
+    }
+
+    private void renderManualView() {
+        if (panelView == null) return;
+        updateScanButtonState();
+        updateLogButtonVisibility();
+        if (toggleRawBtn != null) toggleRawBtn.setVisibility(View.GONE);
+        if (sentImageSection != null) sentImageSection.setVisibility(View.GONE);
+        panelBody.setVisibility(View.GONE);
+        structuredContainer.setVisibility(View.VISIBLE);
+        structuredContainer.removeAllViews();
+
+        String gameVer = Prefs.getGameVersion(this);
+        String verLabel = AnagramSolver.displayLabelFor(gameVer);
+        panelStatus.setText("Manual Anagrams · " + verLabel + " · " + manualTiles.size() + "/16 tiles");
+
+        // Translucent backdrop in Manual mode so you can read the game grid underneath while typing.
+        if (panelView.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) panelView.getBackground()).setColor(0x521B1611);
+        }
+
+        // Persistent "No API" warning banner inside the overlay manual view.
+        TextView noApiWarn = new TextView(this);
+        noApiWarn.setText("⚠ No API · Basic offline anagrams only (no damage math, gems, hazards, potions, or boss debuffs).");
+        noApiWarn.setTextColor(0xFFFFE0B8);
+        noApiWarn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        noApiWarn.setPadding(dp(8), dp(5), dp(8), dp(5));
+        noApiWarn.setShadowLayer(dp(2), 0, dp(1), 0xDD000000);
+        GradientDrawable warnBg = new GradientDrawable();
+        warnBg.setColor(0x6E332316);
+        warnBg.setCornerRadius(dp(7));
+        warnBg.setStroke(dp(1), 0xAA9A6628);
+        noApiWarn.setBackground(warnBg);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        wlp.bottomMargin = dp(6);
+        structuredContainer.addView(noApiWarn, wlp);
+
+        // Live 4×4 tile preview highlighting the currently selected solved word.
+        Set<Integer> highlight = Collections.emptySet();
+        if (lastManualResult != null && selectedManualWordIndex >= 0
+                && selectedManualWordIndex < lastManualResult.words.size()) {
+            highlight = AnagramSolver.matchWordToTiles(
+                    lastManualResult.words.get(selectedManualWordIndex), manualTiles);
+        }
+
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(4);
+        int availW = (panelParams != null ? panelParams.width : dp(340)) - dp(32);
+        int cellW = clamp(availW / 4 - dp(4), dp(30), dp(42));
+        int cellH = clamp(dp(30), dp(26), dp(36));
+        for (int i = 0; i < 16; i++) {
+            String letter = i < manualTiles.size() ? manualTiles.get(i) : "";
+            boolean filled = !letter.isEmpty();
+            boolean isHit = filled && highlight.contains(i);
+            TextView cell = new TextView(this);
+            cell.setText(filled ? letter : "·");
+            cell.setGravity(Gravity.CENTER);
+            cell.setTextSize(TypedValue.COMPLEX_UNIT_SP, letter.length() > 1 ? 11 : 13);
+            cell.setTypeface(Typeface.DEFAULT_BOLD);
+            cell.setTextColor(isHit ? 0xFF1A140D : (filled ? 0xFFF6EFE2 : 0xB8CBB68E));
+            if (!isHit) {
+                cell.setShadowLayer(dp(2), 0, dp(1), 0xEE000000);
+            }
+
+            GradientDrawable cellBg = new GradientDrawable();
+            cellBg.setCornerRadius(dp(6));
+            if (isHit) {
+                cellBg.setColor(0xCCF0B849);
+                cellBg.setStroke(dp(2), 0xFFFFFFFF);
+            } else if (filled) {
+                cellBg.setColor(0x702E251B);
+                cellBg.setStroke(dp(1), 0xB08E6C31);
+            } else {
+                cellBg.setColor(0x281A1510);
+                cellBg.setStroke(dp(1), 0x806B5535);
+            }
+            cell.setBackground(cellBg);
+
+            GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
+            glp.width = cellW;
+            glp.height = cellH;
+            glp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            grid.addView(cell, glp);
+        }
+        LinearLayout gridWrap = new LinearLayout(this);
+        gridWrap.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams gwrapLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        gwrapLp.bottomMargin = dp(6);
+        gridWrap.addView(grid);
+        structuredContainer.addView(gridWrap, gwrapLp);
+
+        // Built-in semi-transparent keypad so underlying game tiles remain visible while typing.
+        LinearLayout keypad = new LinearLayout(this);
+        keypad.setOrientation(LinearLayout.VERTICAL);
+        keypad.setPadding(dp(5), dp(5), dp(5), dp(5));
+        GradientDrawable padBg = new GradientDrawable();
+        padBg.setColor(0x45120F0B);
+        padBg.setCornerRadius(dp(8));
+        padBg.setStroke(dp(1), 0x908E6C31);
+        keypad.setBackground(padBg);
+
+        String[][] rows = new String[][]{
+                {"Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"},
+                {"A", "S", "D", "F", "G", "H", "J", "K", "L"},
+                {"Z", "X", "C", "V", "B", "N", "M", "⌫"}
+        };
+        for (int r = 0; r < rows.length; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (r > 0) rlp.topMargin = dp(4);
+            for (String label : rows[r]) {
+                final boolean isBksp = "⌫".equals(label);
+                final String emit = "Q".equals(label) ? "QU" : label;
+                TextView key = new TextView(this);
+                key.setText("Q".equals(label) ? "QU" : label);
+                key.setGravity(Gravity.CENTER);
+                key.setTextSize(TypedValue.COMPLEX_UNIT_SP, "Q".equals(label) ? 10 : 12);
+                key.setTypeface(Typeface.DEFAULT_BOLD);
+                key.setTextColor(isBksp ? 0xFFFFC2BA : 0xFFFFFFFF);
+                key.setShadowLayer(dp(2), 0, dp(1), 0xEE000000);
+                key.setPadding(dp(2), dp(7), dp(2), dp(7));
+                GradientDrawable kBg = new GradientDrawable();
+                kBg.setColor(isBksp ? 0x7A3A1F1B : 0x622D251C);
+                kBg.setCornerRadius(dp(6));
+                kBg.setStroke(dp(1), isBksp ? 0xB88C3B32 : 0xA88E6C31);
+                key.setBackground(kBg);
+                key.setOnClickListener(v -> {
+                    v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    if (isBksp) {
+                        onManualBackspace();
+                    } else {
+                        onManualKeyPress(emit);
+                    }
+                });
+                LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, isBksp ? 1.5f : 1f);
+                klp.leftMargin = dp(1);
+                klp.rightMargin = dp(1);
+                row.addView(key, klp);
+            }
+            keypad.addView(row, rlp);
+        }
+
+        // Bottom action row: Solve + Clr
+        LinearLayout actRow = new LinearLayout(this);
+        actRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        actLp.topMargin = dp(5);
+
+        TextView solveBtn = new TextView(this);
+        solveBtn.setText(manualSolving ? "Solving..." : "Solve (" + verLabel + ")");
+        solveBtn.setGravity(Gravity.CENTER);
+        solveBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        solveBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        solveBtn.setTextColor(0xFF1A140E);
+        solveBtn.setPadding(dp(10), dp(7), dp(10), dp(7));
+        GradientDrawable solveBg = new GradientDrawable();
+        solveBg.setColor(manualSolving ? 0x999C7B3B : 0xCCF0B849);
+        solveBg.setCornerRadius(dp(7));
+        solveBg.setStroke(dp(1), 0xFFF7D694);
+        solveBtn.setBackground(solveBg);
+        solveBtn.setOnClickListener(v -> runOverlayManualSolver());
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 2.2f);
+        slp.rightMargin = dp(5);
+        actRow.addView(solveBtn, slp);
+
+        TextView clrBtn = new TextView(this);
+        clrBtn.setText("Clr");
+        clrBtn.setGravity(Gravity.CENTER);
+        clrBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        clrBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        clrBtn.setTextColor(0xFFF6E7C8);
+        clrBtn.setShadowLayer(dp(2), 0, dp(1), 0xEE000000);
+        clrBtn.setPadding(dp(8), dp(7), dp(8), dp(7));
+        GradientDrawable clrBg = new GradientDrawable();
+        clrBg.setColor(0x702B2218);
+        clrBg.setCornerRadius(dp(7));
+        clrBg.setStroke(dp(1), 0xB08E6C31);
+        clrBtn.setBackground(clrBg);
+        clrBtn.setOnClickListener(v -> onManualClear());
+        actRow.addView(clrBtn, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        keypad.addView(actRow, actLp);
+        LinearLayout.LayoutParams padLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        padLp.bottomMargin = dp(6);
+        structuredContainer.addView(keypad, padLp);
+
+        if (!manualStatusNote.isEmpty()) {
+            TextView note = new TextView(this);
+            note.setText(manualStatusNote);
+            note.setTextColor(0xFFF3BA73);
+            note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            note.setGravity(Gravity.CENTER_HORIZONTAL);
+            note.setPadding(dp(4), dp(2), dp(4), dp(4));
+            structuredContainer.addView(note);
+        }
+
+        if (lastManualResult != null) {
+            if (lastManualResult.words.isEmpty()) {
+                TextView empty = new TextView(this);
+                empty.setText("No 3+ letter words found in " + lastManualGameLabel + ".");
+                empty.setTextColor(0xFFF3BA73);
+                empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                empty.setGravity(Gravity.CENTER_HORIZONTAL);
+                empty.setPadding(dp(4), dp(4), dp(4), dp(4));
+                structuredContainer.addView(empty);
+            } else {
+                TextView resHdr = new TextView(this);
+                resHdr.setText(lastManualResult.totalMatches + " found · top "
+                        + lastManualResult.words.size() + " longest · tap to highlight, hold to copy");
+                resHdr.setTextColor(0xFFB5A27D);
+                resHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+                resHdr.setPadding(dp(2), 0, dp(2), dp(4));
+                structuredContainer.addView(resHdr);
+
+                for (int i = 0; i < lastManualResult.words.size(); i++) {
+                    final int idx = i;
+                    final String w = lastManualResult.words.get(i);
+                    boolean selected = (i == selectedManualWordIndex);
+                    LinearLayout rowCard = new LinearLayout(this);
+                    rowCard.setOrientation(LinearLayout.HORIZONTAL);
+                    rowCard.setGravity(Gravity.CENTER_VERTICAL);
+                    rowCard.setPadding(dp(9), dp(5), dp(9), dp(5));
+                    GradientDrawable rBg = new GradientDrawable();
+                    rBg.setCornerRadius(dp(7));
+                    rBg.setColor(selected ? 0xAA33281A : 0x7A231D16);
+                    rBg.setStroke(dp(selected ? 2 : 1), selected ? 0xFFF0B849 : 0xA88E6C31);
+                    rowCard.setBackground(rBg);
+
+                    TextView wt = new TextView(this);
+                    wt.setText((i + 1) + ". " + w);
+                    wt.setTextColor(selected ? 0xFFFFE5A3 : 0xFFF6EFE2);
+                    wt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                    wt.setTypeface(Typeface.DEFAULT_BOLD);
+                    wt.setShadowLayer(dp(2), 0, dp(1), 0xEE000000);
+                    rowCard.addView(wt, new LinearLayout.LayoutParams(
+                            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                    rowCard.addView(makeBadge(w.length() + "L", 0xFF3A3125, 0xFFE4D2AD));
+
+                    rowCard.setOnClickListener(v -> {
+                        selectedManualWordIndex = idx;
+                        renderManualView();
+                    });
+                    rowCard.setOnLongClickListener(v -> {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("Word", w));
+                            toast("Copied " + w);
+                        }
+                        return true;
+                    });
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    clp.bottomMargin = dp(4);
+                    structuredContainer.addView(rowCard, clp);
+                }
+            }
+        }
+    }
+
     private void triggerScan() {
+        if (!captureActive) {
+            openManualMode();
+            if (panelView != null) panelView.setVisibility(View.VISIBLE);
+            toast("Screen capture off — use the manual keypad or restart with AI Vision.");
+            return;
+        }
         if (!busy.compareAndSet(false, true)) {
             toast("Already scanning...");
             return;
@@ -954,6 +1470,9 @@ public class OverlayService extends Service {
 
         setBubbleBusy(true);
         showLogMode = false;
+        showManualMode = false;
+        updateScanButtonState();
+        updatePanelScrollHeight();
         // Hide our overlay windows briefly so they don't cover tiles in the screenshot.
         hideDismissTarget();
         if (bubbleView != null) bubbleView.setVisibility(View.INVISIBLE);
@@ -1016,7 +1535,15 @@ public class OverlayService extends Service {
                             setBubbleBusy(false);
                             busy.set(false);
                             String statusPrefix = model + " · " + gameLabel + " · " + String.format(Locale.US, "%.1fs", dt / 1000.0);
-                            if (parsed != null && (!parsed.validPlays.isEmpty() || !parsed.tiles.isEmpty())) {
+                            if (parsed != null && parsed.isBlocked()) {
+                                lastStatusText = statusPrefix + " · grid blocked";
+                                lastResultText = parsed.toCopyText();
+                                recordEntry(lastStatusText, reply, parsed, true, jpegCopy, imgSummary);
+                                toggleRawBtn.setVisibility(View.VISIBLE);
+                                panelStatus.setText(lastStatusText);
+                                renderBoardView();
+                                panelView.setVisibility(View.VISIBLE);
+                            } else if (parsed != null && (!parsed.validPlays.isEmpty() || !parsed.tiles.isEmpty())) {
                                 int rej = parsed.invalidPlays.size();
                                 String suffix = rej > 0 ? (" · " + rej + " dropped") : "";
                                 lastStatusText = statusPrefix + " · " + parsed.validPlays.size() + " valid" + suffix;
@@ -1085,8 +1612,11 @@ public class OverlayService extends Service {
     }
 
     private void restoreActiveEntry() {
+        showManualMode = false;
+        updateScanButtonState();
+        updatePanelScrollHeight();
         updateLogButtonVisibility();
-        if (lastBoard != null && (!lastBoard.validPlays.isEmpty() || !lastBoard.tiles.isEmpty())) {
+        if (lastBoard != null && (lastBoard.isBlocked() || !lastBoard.validPlays.isEmpty() || !lastBoard.tiles.isEmpty())) {
             toggleRawBtn.setVisibility(View.VISIBLE);
             panelStatus.setText(lastStatusText);
             renderBoardView();
@@ -1099,9 +1629,12 @@ public class OverlayService extends Service {
     }
 
     private void openEntry(ScanEntry entry) {
+        showManualMode = false;
         showLogMode = false;
         showRawMode = false;
         showSentImage = false;
+        updateScanButtonState();
+        updatePanelScrollHeight();
         selectedPlayIndex = 0;
         lastBoard = entry.board;
         lastRawReply = entry.rawReply;
@@ -1110,7 +1643,7 @@ public class OverlayService extends Service {
         lastStatusText = "[" + entry.timeLabel + "] " + entry.statusLine;
         hasAnyResult = true;
         updateLogButtonVisibility();
-        if (lastBoard != null && (!lastBoard.validPlays.isEmpty() || !lastBoard.tiles.isEmpty())) {
+        if (lastBoard != null && (lastBoard.isBlocked() || !lastBoard.validPlays.isEmpty() || !lastBoard.tiles.isEmpty())) {
             toggleRawBtn.setVisibility(View.VISIBLE);
             panelStatus.setText(lastStatusText);
             renderBoardView();
@@ -1149,6 +1682,8 @@ public class OverlayService extends Service {
                 String hStr = BoardResponse.formatHearts(top.heartsInQuarters());
                 if (!hStr.isEmpty()) headline += " [" + (top.heartsEstimated ? "~" : "") + hStr + " HP]";
                 else if (!top.dmg.isEmpty()) headline += " [" + top.dmg + "]";
+            } else if (entry.board != null && entry.board.isBlocked()) {
+                headline = entry.timeLabel + "  ·  BLOCKED";
             } else if (entry.isError) {
                 headline = entry.timeLabel + "  ·  ERROR";
             } else {
@@ -1386,6 +1921,9 @@ public class OverlayService extends Service {
 
     private void showPanel(String status, String body) {
         if (panelView == null) return;
+        if (panelView.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) panelView.getBackground()).setColor(0xF01B1611);
+        }
         panelStatus.setText(status);
         updateSentImageSection();
         structuredContainer.setVisibility(View.GONE);
@@ -1438,6 +1976,9 @@ public class OverlayService extends Service {
 
     private void renderBoardView() {
         if (panelView == null || lastBoard == null) return;
+        if (panelView.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) panelView.getBackground()).setColor(0xF01B1611);
+        }
         updateSentImageSection();
         if (showRawMode) {
             toggleRawBtn.setText("Cards");
@@ -1453,6 +1994,46 @@ public class OverlayService extends Service {
         panelBody.setVisibility(View.GONE);
         structuredContainer.setVisibility(View.VISIBLE);
         structuredContainer.removeAllViews();
+
+        if (lastBoard.isBlocked()) {
+            LinearLayout warnCard = new LinearLayout(this);
+            warnCard.setOrientation(LinearLayout.VERTICAL);
+            warnCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+            GradientDrawable warnBg = new GradientDrawable();
+            warnBg.setCornerRadius(dp(9));
+            warnBg.setColor(0xFF332018);
+            warnBg.setStroke(dp(1), 0xFFD98245);
+            warnCard.setBackground(warnBg);
+
+            TextView title = new TextView(this);
+            title.setText("Grid Blocked / Incomplete");
+            title.setTextColor(0xFFFFC285);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            warnCard.addView(title);
+
+            if (!lastBoard.errorReason.isEmpty()) {
+                TextView reason = new TextView(this);
+                reason.setText(lastBoard.errorReason);
+                reason.setTextColor(0xFFF6E3CE);
+                reason.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                reason.setPadding(0, dp(4), 0, 0);
+                warnCard.addView(reason);
+            }
+
+            TextView tip = new TextView(this);
+            tip.setText("Close any hint/tutorial popup or dialog covering the 4×4 board, then tap Scan again.");
+            tip.setTextColor(0xFFD8BFA3);
+            tip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            tip.setPadding(0, dp(6), 0, 0);
+            warnCard.addView(tip);
+
+            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            wlp.bottomMargin = dp(6);
+            structuredContainer.addView(warnCard, wlp);
+            return;
+        }
 
         if (!lastBoard.context.isEmpty()) {
             TextView ctx = new TextView(this);
@@ -1823,6 +2404,7 @@ public class OverlayService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        captureActive = false;
         teardownProjection();
         if (windowManager != null) {
             if (dismissView != null) {

@@ -208,6 +208,8 @@ public final class BoardResponse {
         }
     }
 
+    public final String status; // "ok" or "blocked"
+    public final String errorReason; // non-empty when status is "blocked"
     public final String context;
     public final Modifiers modifiers;
     public final List<Tile> tiles;
@@ -219,6 +221,8 @@ public final class BoardResponse {
     public final String rawText;
 
     private BoardResponse(
+            String status,
+            String errorReason,
             String context,
             Modifiers modifiers,
             List<Tile> tiles,
@@ -229,6 +233,8 @@ public final class BoardResponse {
             int maxValidLength,
             String rawText
     ) {
+        this.status = status == null || status.isEmpty() ? "ok" : status;
+        this.errorReason = errorReason == null ? "" : errorReason;
         this.context = context;
         this.modifiers = modifiers == null ? Modifiers.neutral() : modifiers;
         this.tiles = tiles;
@@ -238,6 +244,10 @@ public final class BoardResponse {
         this.invalidPlays = invalidPlays;
         this.maxValidLength = maxValidLength;
         this.rawText = rawText;
+    }
+
+    public boolean isBlocked() {
+        return "blocked".equals(status);
     }
 
     public static BoardResponse parse(String rawText) {
@@ -254,21 +264,65 @@ public final class BoardResponse {
         }
         try {
             JSONObject root = new JSONObject(jsonStr);
-            if (!root.has("tiles") && !root.has("plays")) {
-                return null;
-            }
-
+            String rawStatus = optStringClean(root, "status").toLowerCase(Locale.US);
+            String errorReason = optStringClean(root, "error");
+            if (errorReason.isEmpty()) errorReason = optStringClean(root, "reason");
+            if (errorReason.isEmpty()) errorReason = optStringClean(root, "message");
             String context = optStringClean(root, "context");
             if (context.isEmpty()) {
                 context = optStringClean(root, "combat_context");
             }
+
+            boolean explicitlyBlocked = rawStatus.equals("blocked")
+                    || rawStatus.equals("obscured")
+                    || rawStatus.equals("incomplete")
+                    || rawStatus.equals("invalid_board")
+                    || rawStatus.equals("error")
+                    || rawStatus.equals("no_board")
+                    || rawStatus.equals("missing_board")
+                    || root.optBoolean("blocked", false)
+                    || root.optBoolean("obscured", false)
+                    || root.optBoolean("incomplete", false);
+
+            if (explicitlyBlocked) {
+                if (errorReason.isEmpty()) {
+                    errorReason = !context.isEmpty()
+                            ? context
+                            : "Part of the tile grid is blocked or unreadable. Close any popups and rescan.";
+                }
+                return new BoardResponse(
+                        "blocked", errorReason, context, Modifiers.neutral(),
+                        Collections.<Tile>emptyList(), 0, 0,
+                        Collections.<Play>emptyList(), Collections.<Play>emptyList(), 0, rawText
+                );
+            }
+
+            if (!root.has("tiles") && !root.has("plays")) {
+                return null;
+            }
+
             Modifiers modifiers = parseModifiers(root, context);
 
             List<Tile> tiles = new ArrayList<>();
             int[] dims = new int[]{0, 0};
+            boolean[] sawUnknownSlot = new boolean[]{false};
             JSONArray tilesArr = root.optJSONArray("tiles");
             if (tilesArr != null) {
-                parseTilesArray(tilesArr, tiles, dims);
+                parseTilesArray(tilesArr, tiles, dims, sawUnknownSlot);
+            }
+
+            // Local completeness guard: if the model emitted a board with placeholder/blank slots
+            // (e.g. "?", "null", "") or fewer than 16 tiles on a standard 4x4 grid, refuse to calculate
+            // rather than trusting hallucinated words.
+            if (sawUnknownSlot[0] || (tilesArr != null && tilesArr.length() > 0 && tiles.size() < 16)) {
+                String why = sawUnknownSlot[0]
+                        ? "Incomplete grid detected (unreadable or hidden tile slots). Close any popup/dialog and rescan the full 4x4 board."
+                        : ("Incomplete grid detected (" + tiles.size() + "/16 tiles visible). Make sure the full 4x4 board is unobstructed and rescan.");
+                return new BoardResponse(
+                        "blocked", why, context, modifiers,
+                        Collections.<Tile>emptyList(), 0, 0,
+                        Collections.<Play>emptyList(), Collections.<Play>emptyList(), 0, rawText
+                );
             }
 
             boolean hasBoard = !tiles.isEmpty();
@@ -409,13 +463,16 @@ public final class BoardResponse {
                 if (p.word.length() > maxLen) maxLen = p.word.length();
             }
 
-            return new BoardResponse(context, modifiers, tiles, dims[0], dims[1], valid, invalid, maxLen, rawText);
+            return new BoardResponse("ok", "", context, modifiers, tiles, dims[0], dims[1], valid, invalid, maxLen, rawText);
         } catch (Throwable ignored) {
             return null;
         }
     }
 
     public String toCopyText() {
+        if (isBlocked()) {
+            return "Grid blocked / incomplete: " + errorReason;
+        }
         StringBuilder sb = new StringBuilder();
         if (!context.isEmpty()) {
             sb.append(context).append('\n');
@@ -878,7 +935,7 @@ public final class BoardResponse {
         return 0.0;
     }
 
-    private static void parseTilesArray(JSONArray arr, List<Tile> out, int[] dims) {
+    private static void parseTilesArray(JSONArray arr, List<Tile> out, int[] dims, boolean[] sawUnknownSlot) {
         if (arr.length() == 0) return;
         Object first = arr.opt(0);
         if (first instanceof JSONArray) {
@@ -888,8 +945,15 @@ public final class BoardResponse {
                 if (rowArr == null) continue;
                 if (rowArr.length() > maxCols) maxCols = rowArr.length();
                 for (int c = 0; c < rowArr.length(); c++) {
-                    Tile t = parseSingleTile(rowArr.opt(c), r, c);
-                    if (t != null) out.add(t);
+                    Object rawCell = rowArr.opt(c);
+                    Tile t = parseSingleTile(rawCell, r, c);
+                    if (t != null) {
+                        out.add(t);
+                    } else {
+                        // Any unparseable cell (null, "", "?", "hidden", "blocked", empty object, etc.)
+                        // means the slot was not cleanly readable.
+                        sawUnknownSlot[0] = true;
+                    }
                 }
             }
             dims[0] = arr.length();
@@ -899,8 +963,13 @@ public final class BoardResponse {
             int cols = (count == 16) ? 4 : (count == 25 ? 5 : Math.max(1, (int) Math.ceil(Math.sqrt(count))));
             int rows = (count + cols - 1) / cols;
             for (int i = 0; i < count; i++) {
-                Tile t = parseSingleTile(arr.opt(i), i / cols, i % cols);
-                if (t != null) out.add(t);
+                Object rawCell = arr.opt(i);
+                Tile t = parseSingleTile(rawCell, i / cols, i % cols);
+                if (t != null) {
+                    out.add(t);
+                } else {
+                    sawUnknownSlot[0] = true;
+                }
             }
             dims[0] = rows;
             dims[1] = cols;
@@ -920,13 +989,14 @@ public final class BoardResponse {
             if (tag.isEmpty()) tag = optStringClean(o, "type");
             if (tag.isEmpty()) tag = optStringClean(o, "special");
             if (tag.isEmpty()) tag = optStringClean(o, "tag");
+            if (isUnknownTileString(letter) || isUnknownTileTag(tag)) return null;
             letter = cleanLetter(letter);
             if (letter.isEmpty()) return null;
             return new Tile(letter, normalizeTag(tag), row, col);
         }
         if (obj instanceof String) {
             String s = ((String) obj).trim();
-            if (s.isEmpty()) return null;
+            if (s.isEmpty() || isUnknownTileString(s)) return null;
             String tag = "";
             String letter = s;
 
@@ -943,11 +1013,27 @@ public final class BoardResponse {
                     tag = rest.isEmpty() ? "special" : rest;
                 }
             }
+            if (isUnknownTileString(letter) || isUnknownTileTag(tag)) return null;
             letter = cleanLetter(letter);
             if (letter.isEmpty()) return null;
             return new Tile(letter, normalizeTag(tag), row, col);
         }
         return null;
+    }
+
+    private static boolean isUnknownTileString(String raw) {
+        if (raw == null) return true;
+        String s = raw.trim().toLowerCase(Locale.US);
+        return s.isEmpty() || s.contains("?") || s.equals("_") || s.equals("-")
+                || s.equals("null") || s.equals("none") || s.equals("hidden")
+                || s.equals("blocked") || s.equals("obscured") || s.equals("unknown") || s.equals("n/a");
+    }
+
+    private static boolean isUnknownTileTag(String raw) {
+        if (raw == null) return false;
+        String s = raw.trim().toLowerCase(Locale.US);
+        return s.equals("hidden") || s.equals("blocked") || s.equals("obscured")
+                || s.equals("unknown") || s.contains("?");
     }
 
     private static String cleanLetter(String s) {
@@ -996,7 +1082,8 @@ public final class BoardResponse {
             int end = findMatchingBrace(cleaned, i);
             if (end > i) {
                 String slice = cleaned.substring(i, end + 1);
-                if (slice.contains("\"plays\"") || slice.contains("\"tiles\"")) {
+                if (slice.contains("\"plays\"") || slice.contains("\"tiles\"")
+                        || slice.contains("\"status\"") || slice.contains("\"blocked\"")) {
                     candidate = slice;
                 }
                 i = end;

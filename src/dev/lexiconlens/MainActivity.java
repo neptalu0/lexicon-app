@@ -77,16 +77,18 @@ public class MainActivity extends Activity {
     private CharSequence cachedChangelog = null;
     private TextView statusText;
     private Button toggleBtn;
+    private Button aiToggleBtn;
     private Button gameVol1Btn;
     private Button gameVol2Btn;
     private TextView gameVersionHint;
-    private LinearLayout manualContent;
-    private TextView manualHeaderTitle;
+    private LinearLayout apiContent;
+    private TextView apiHeaderTitle;
+    private boolean apiExpanded = false;
     private EditText manualLettersInput;
     private TextView manualResultsText;
     private Button manualCalcBtn;
-    private boolean manualExpanded = false;
     private boolean manualSolving = false;
+    private boolean pendingManualStart = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -134,7 +136,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Floating search-button overlay that snaps your screen and asks any OpenAI-compatible vision endpoint for the longest words.");
+        subtitle.setText("Offline floating anagram solver with built-in keypad — no API key required. Expand \"Have API?\" below for live screen scanning and full damage math.");
         subtitle.setTextColor(0xFFCBB68E);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         subtitle.setPadding(0, dp(4), 0, dp(16));
@@ -174,71 +176,62 @@ public class MainActivity extends Activity {
         gameVersionHint.setPadding(0, dp(5), 0, 0);
         root.addView(gameVersionHint);
 
-        addLabel(root, "OpenAI-compatible Base URL");
-        baseUrlInput = makeInput("https://api.openai.com/v1", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        root.addView(baseUrlInput);
-
-        addLabel(root, "API Key (optional for local endpoints)");
-        apiKeyInput = makeInput("sk-...", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        root.addView(apiKeyInput);
-
-        addLabel(root, "Vision Model");
-        modelInput = makeInput("gpt-4o-mini", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        root.addView(modelInput);
-
-        // Quick manual-mode card for users without a vision API key (basic anagram solver only).
+        // Primary mode: Basic offline anagram solver (No API) + floating keypad overlay.
         LinearLayout manualCard = new LinearLayout(this);
         manualCard.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable manBg = new GradientDrawable();
         manBg.setColor(0xFF1D1A15);
         manBg.setCornerRadius(dp(10));
-        manBg.setStroke(dp(1), 0xFF6B5836);
+        manBg.setStroke(dp(1), 0xFF8E6C31);
         manualCard.setBackground(manBg);
-        manualCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        manualCard.setPadding(dp(12), dp(11), dp(12), dp(11));
         LinearLayout.LayoutParams manCardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         manCardLp.topMargin = dp(16);
 
-        LinearLayout manualHeader = new LinearLayout(this);
-        manualHeader.setOrientation(LinearLayout.VERTICAL);
+        TextView manualTitle = new TextView(this);
+        manualTitle.setText("Basic Anagram Solver (No API)");
+        manualTitle.setTextColor(0xFFF7D694);
+        manualTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        manualTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        manualCard.addView(manualTitle);
 
-        manualHeaderTitle = new TextView(this);
-        manualHeaderTitle.setText("▸ No API? Manual Anagram Solver (Basic)");
-        manualHeaderTitle.setTextColor(0xFFF7D694);
-        manualHeaderTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        manualHeaderTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        manualHeader.addView(manualHeaderTitle);
-
-        TextView manualHeaderSub = new TextView(this);
-        manualHeaderSub.setText("Type board letters by hand (longest words only — no damage math, gems, or buffs).");
-        manualHeaderSub.setTextColor(0xFFB5A27D);
-        manualHeaderSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        manualHeaderSub.setPadding(0, dp(2), 0, 0);
-        manualHeader.addView(manualHeaderSub);
-
-        manualHeader.setOnClickListener(v -> toggleManualSection());
-        manualCard.addView(manualHeader);
-
-        manualContent = new LinearLayout(this);
-        manualContent.setOrientation(LinearLayout.VERTICAL);
-        manualContent.setVisibility(View.GONE);
-        LinearLayout.LayoutParams manContentLp = new LinearLayout.LayoutParams(
+        TextView noApiWarn = new TextView(this);
+        noApiWarn.setText("⚠ No API mode: Finds longest dictionary words only — NO damage heart math, gems, hazards, potions, treasures, or boss debuffs.");
+        noApiWarn.setTextColor(0xFFFFCF99);
+        noApiWarn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        noApiWarn.setPadding(dp(10), dp(7), dp(10), dp(7));
+        GradientDrawable noApiBg = new GradientDrawable();
+        noApiBg.setColor(0xFF332316);
+        noApiBg.setCornerRadius(dp(8));
+        noApiBg.setStroke(dp(1), 0xFF9A6628);
+        noApiWarn.setBackground(noApiBg);
+        LinearLayout.LayoutParams noApiLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        manContentLp.topMargin = dp(10);
+        noApiLp.topMargin = dp(8);
+        manualCard.addView(noApiWarn, noApiLp);
+
+        toggleBtn = makeButton("Start Manual Overlay (No API)", 0xFFF0B849, 0xFF1A140E, 0xFFF7D694);
+        toggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        toggleLp.topMargin = dp(10);
+        toggleBtn.setOnClickListener(v -> onManualOverlayClicked());
+        manualCard.addView(toggleBtn, toggleLp);
 
         TextView manualHint = new TextView(this);
-        manualHint.setText("Enter your 16 board tiles (spaces/newlines optional; type Q or QU for the Qu tile). Your letters auto-save while you switch back to the game.\n\nNote: Damage hearts, gems, hazards, potions, treasures, and enemy effects are NOT calculated in manual mode — connect a vision API (e.g. NanoGPT, OpenRouter, or local VLM) for live screen scanning & full tactical scoring.");
+        manualHint.setText("Use the floating bubble inside the game to tap all 16 letters on the built-in translucent keypad — you can see the game board underneath with no app switching or screen-capture prompt. Or type a board right here:");
         manualHint.setTextColor(0xFFCBB68E);
         manualHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        manualHint.setPadding(0, 0, 0, dp(8));
-        manualContent.addView(manualHint);
+        manualHint.setPadding(0, dp(10), 0, dp(6));
+        manualCard.addView(manualHint);
 
-        manualLettersInput = makeInput("e.g. IEMU KRLG ELDO OOUI",
+        manualLettersInput = makeInput("e.g. IEMU KRLG ELDO OOUI (Q = QU)",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         manualLettersInput.setMinLines(2);
         manualLettersInput.setGravity(Gravity.TOP | Gravity.START);
         manualLettersInput.setTypeface(Typeface.MONOSPACE);
-        manualContent.addView(manualLettersInput);
+        manualCard.addView(manualLettersInput);
 
         LinearLayout manBtnRow = new LinearLayout(this);
         manBtnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -246,14 +239,16 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         manBtnLp.topMargin = dp(8);
 
-        manualCalcBtn = makeSmallButton("Calculate Words", 0xFFF0B849, 0xFF1A140E, 0xFFF7D694);
+        manualCalcBtn = makeSmallButton("Calculate Words", 0xFF3A2F1F, 0xFFF7D694, 0xFF8E6C31);
         manualCalcBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        manualCalcBtn.setPadding(dp(10), dp(9), dp(10), dp(9));
         manualCalcBtn.setOnClickListener(v -> runManualSolver());
         LinearLayout.LayoutParams calcLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         calcLp.rightMargin = dp(6);
         manBtnRow.addView(manualCalcBtn, calcLp);
 
         Button manualClearBtn = makeSmallButton("Clear", 0xFF2F261C, 0xFFCBB68E, 0xFF5D4826);
+        manualClearBtn.setPadding(dp(14), dp(9), dp(14), dp(9));
         manualClearBtn.setOnClickListener(v -> {
             manualLettersInput.setText("");
             manualResultsText.setText("Type board letters above, then tap Calculate Words.");
@@ -261,7 +256,7 @@ public class MainActivity extends Activity {
         });
         manBtnRow.addView(manualClearBtn, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        manualContent.addView(manBtnRow, manBtnLp);
+        manualCard.addView(manBtnRow, manBtnLp);
 
         manualResultsText = new TextView(this);
         manualResultsText.setText("Type board letters above, then tap Calculate Words.");
@@ -279,14 +274,65 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams manResLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         manResLp.topMargin = dp(8);
-        manualContent.addView(manualResultsText, manResLp);
+        manualCard.addView(manualResultsText, manResLp);
 
-        manualCard.addView(manualContent, manContentLp);
         root.addView(manualCard, manCardLp);
 
-        addLabel(root, "Max Screenshot Width (px, 512–2400)");
+        // Collapsed AI Vision dropdown for users with an OpenAI-compatible vision API.
+        LinearLayout apiCard = new LinearLayout(this);
+        apiCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable apiBg = new GradientDrawable();
+        apiBg.setColor(0xFF1B1813);
+        apiBg.setCornerRadius(dp(10));
+        apiBg.setStroke(dp(1), 0xFF6B5836);
+        apiCard.setBackground(apiBg);
+        apiCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams apiCardLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        apiCardLp.topMargin = dp(16);
+
+        LinearLayout apiHeader = new LinearLayout(this);
+        apiHeader.setOrientation(LinearLayout.VERTICAL);
+
+        apiHeaderTitle = new TextView(this);
+        apiHeaderTitle.setText("▸ Have API? Unlock Full AI Vision & Damage Calculator");
+        apiHeaderTitle.setTextColor(0xFFF7D694);
+        apiHeaderTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        apiHeaderTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        apiHeader.addView(apiHeaderTitle);
+
+        TextView apiHeaderSub = new TextView(this);
+        apiHeaderSub.setText("Auto-scan screenshots and compute damage from gems, treasures, potions, armor & boss debuffs.");
+        apiHeaderSub.setTextColor(0xFFB5A27D);
+        apiHeaderSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        apiHeaderSub.setPadding(0, dp(2), 0, 0);
+        apiHeader.addView(apiHeaderSub);
+
+        apiHeader.setOnClickListener(v -> toggleApiSection());
+        apiCard.addView(apiHeader);
+
+        apiContent = new LinearLayout(this);
+        apiContent.setOrientation(LinearLayout.VERTICAL);
+        apiContent.setVisibility(View.GONE);
+        LinearLayout.LayoutParams apiContentLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        apiContentLp.topMargin = dp(6);
+
+        addLabel(apiContent, "OpenAI-compatible Base URL");
+        baseUrlInput = makeInput("https://api.openai.com/v1", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        apiContent.addView(baseUrlInput);
+
+        addLabel(apiContent, "API Key (optional for local endpoints)");
+        apiKeyInput = makeInput("sk-...", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        apiContent.addView(apiKeyInput);
+
+        addLabel(apiContent, "Vision Model");
+        modelInput = makeInput("gpt-4o-mini", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        apiContent.addView(modelInput);
+
+        addLabel(apiContent, "Max Screenshot Width (px, 512–2400)");
         maxWidthInput = makeInput("1280", InputType.TYPE_CLASS_NUMBER);
-        root.addView(maxWidthInput);
+        apiContent.addView(maxWidthInput);
 
         LinearLayout genRow = new LinearLayout(this);
         genRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -320,7 +366,7 @@ public class MainActivity extends Activity {
         tempCol.addView(temperatureInput);
         genRow.addView(tempCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        root.addView(genRow, genRowLp);
+        apiContent.addView(genRow, genRowLp);
 
         // Collapsible Advanced section wrapping the raw JSON prompt so casual users don't accidentally break parsing.
         LinearLayout advancedCard = new LinearLayout(this);
@@ -333,7 +379,7 @@ public class MainActivity extends Activity {
         advancedCard.setPadding(dp(12), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams advCardLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        advCardLp.topMargin = dp(16);
+        advCardLp.topMargin = dp(14);
 
         LinearLayout advancedHeader = new LinearLayout(this);
         advancedHeader.setOrientation(LinearLayout.VERTICAL);
@@ -363,7 +409,7 @@ public class MainActivity extends Activity {
         advContentLp.topMargin = dp(10);
 
         TextView warnBanner = new TextView(this);
-        warnBanner.setText("⚠ DANGER ZONE: Lexicon Lens expects strict JSON (\"context\", \"modifiers\", \"tiles\", \"plays\"). Breaking this schema disables visual cards, modifier damage math, tile highlighting, and local word validation. If anything breaks, tap \"Reset JSON Prompt\" below.");
+        warnBanner.setText("⚠ DANGER ZONE: Lexicon Lens expects strict JSON (\"status\", \"error\", \"context\", \"modifiers\", \"tiles\", \"plays\"). Breaking this schema disables visual cards, blocked-grid protection, modifier damage math, tile highlighting, and local word validation. If anything breaks, tap \"Reset JSON Prompt\" below.");
         warnBanner.setTextColor(0xFFFFD0C7);
         warnBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         warnBanner.setPadding(dp(10), dp(8), dp(10), dp(8));
@@ -391,13 +437,13 @@ public class MainActivity extends Activity {
         advancedContent.addView(promptInput);
 
         advancedCard.addView(advancedContent, advContentLp);
-        root.addView(advancedCard, advCardLp);
+        apiContent.addView(advancedCard, advCardLp);
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = dp(16);
+        rowLp.topMargin = dp(14);
 
         Button saveBtn = makeButton("Save Settings", 0xFF2F261C, 0xFFF7D694, 0xFF7B5E2C);
         saveBtn.setOnClickListener(v -> {
@@ -417,18 +463,21 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         btnRow.addView(resetPromptBtn, rightLp);
 
-        root.addView(btnRow, rowLp);
+        apiContent.addView(btnRow, rowLp);
 
-        toggleBtn = makeButton("Start Floating Overlay", 0xFFF0B849, 0xFF1A140E, 0xFFF7D694);
-        toggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(
+        aiToggleBtn = makeButton("Start AI Vision Overlay", 0xFFF0B849, 0xFF1A140E, 0xFFF7D694);
+        aiToggleBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams aiToggleLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        toggleLp.topMargin = dp(14);
-        toggleBtn.setOnClickListener(v -> onToggleClicked());
-        root.addView(toggleBtn, toggleLp);
+        aiToggleLp.topMargin = dp(12);
+        aiToggleBtn.setOnClickListener(v -> onToggleClicked());
+        apiContent.addView(aiToggleBtn, aiToggleLp);
+
+        apiCard.addView(apiContent, apiContentLp);
+        root.addView(apiCard, apiCardLp);
 
         TextView tip = new TextView(this);
-        tip.setText("Tip: Tap the floating search icon to open/hide your last results & scan log. Inside the panel tap Scan (or long-press the icon) to capture a new screenshot. Drag the icon down to the ✕ circle to close the overlay. Tap any word card to highlight its exact tiles on the mini-grid.");
+        tip.setText("Tip: In Manual Overlay mode, tap the floating icon over the game to enter all 16 letters on the built-in keypad (no app switching). In AI Vision mode, tap Scan (or long-press the icon) to snapshot the board. Drag the icon down to the ✕ circle to close.");
         tip.setTextColor(0xFF9C8B6E);
         tip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tip.setPadding(0, dp(16), 0, 0);
@@ -869,17 +918,17 @@ public class MainActivity extends Activity {
     }
 
     private void saveManualDraft(String text) {
-        Prefs.of(this).edit().putString("manual_board_draft", text == null ? "" : text).apply();
+        Prefs.setManualDraft(this, text);
     }
 
-    private void toggleManualSection() {
-        manualExpanded = !manualExpanded;
-        if (manualContent != null) {
-            manualContent.setVisibility(manualExpanded ? View.VISIBLE : View.GONE);
+    private void toggleApiSection() {
+        apiExpanded = !apiExpanded;
+        if (apiContent != null) {
+            apiContent.setVisibility(apiExpanded ? View.VISIBLE : View.GONE);
         }
-        if (manualHeaderTitle != null) {
-            manualHeaderTitle.setText((manualExpanded ? "▾ " : "▸ ")
-                    + "No API? Manual Anagram Solver (Basic)");
+        if (apiHeaderTitle != null) {
+            apiHeaderTitle.setText((apiExpanded ? "▾ " : "▸ ")
+                    + "Have API? Unlock Full AI Vision & Damage Calculator");
         }
     }
 
@@ -969,22 +1018,37 @@ public class MainActivity extends Activity {
     private void updateStatus() {
         boolean hasOverlay = canDrawOverlays();
         boolean isRunning = OverlayService.isRunning();
-        if (Prefs.isUsingLegacyDefaultPrompt(this) && !isRunning && hasOverlay) {
-            statusText.setText("Tip: Tap \"Reset JSON Prompt\" to enable visual board cards (your current prompt is kept).");
-            statusText.setTextColor(0xFFF3BA73);
-            toggleBtn.setText("Start Floating Overlay");
-        } else if (isRunning) {
-            statusText.setText("Status: Overlay running · tap the floating search icon in-game.");
+        boolean hasCap = OverlayService.hasCapture();
+        if (isRunning) {
+            statusText.setText(hasCap
+                    ? "Status: AI Vision + Manual overlay running · tap the floating icon in-game."
+                    : "Status: Manual overlay (No API) running · tap the floating icon to use the built-in keypad.");
             statusText.setTextColor(0xFFA7E39F);
             toggleBtn.setText("Stop Floating Overlay");
+            if (aiToggleBtn != null) {
+                aiToggleBtn.setText(hasCap ? "Stop AI Vision Overlay" : "Switch to AI Vision Overlay");
+            }
         } else if (!hasOverlay) {
             statusText.setText("Status: Overlay permission needed (\"Display over other apps\").");
             statusText.setTextColor(0xFFF3BA73);
             toggleBtn.setText("Grant Overlay Permission & Start");
+            if (aiToggleBtn != null) {
+                aiToggleBtn.setText("Grant Overlay Permission & Start AI");
+            }
+        } else if (Prefs.isUsingLegacyDefaultPrompt(this)) {
+            statusText.setText("Tip: Ready for Manual Overlay (No API). Inside \"Have API?\", tap \"Reset JSON Prompt\" to enable blocked-grid protection.");
+            statusText.setTextColor(0xFFF3BA73);
+            toggleBtn.setText("Start Manual Overlay (No API)");
+            if (aiToggleBtn != null) {
+                aiToggleBtn.setText("Start AI Vision Overlay");
+            }
         } else {
-            statusText.setText("Status: Ready · tap below to grant screen capture and show the button.");
+            statusText.setText("Status: Ready · start the Manual Overlay (No API), or expand \"Have API?\" for AI Vision.");
             statusText.setTextColor(0xFFCBB68E);
-            toggleBtn.setText("Start Floating Overlay");
+            toggleBtn.setText("Start Manual Overlay (No API)");
+            if (aiToggleBtn != null) {
+                aiToggleBtn.setText("Start AI Vision Overlay");
+            }
         }
     }
 
@@ -992,8 +1056,49 @@ public class MainActivity extends Activity {
         return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
     }
 
-    private void onToggleClicked() {
+    private void onManualOverlayClicked() {
         if (OverlayService.isRunning()) {
+            Intent stop = new Intent(this, OverlayService.class).setAction(OverlayService.ACTION_STOP);
+            startService(stop);
+            toggleBtn.postDelayed(this::updateStatus, 250);
+            return;
+        }
+        if (manualLettersInput != null) {
+            saveManualDraft(manualLettersInput.getText().toString());
+        }
+        pendingManualStart = true;
+        if (!canDrawOverlays()) {
+            Intent intent = new Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())
+            );
+            startActivityForResult(intent, REQ_OVERLAY);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+            return;
+        }
+        startManualOverlayService();
+    }
+
+    private void startManualOverlayService() {
+        pendingManualStart = false;
+        Intent svc = new Intent(this, OverlayService.class)
+                .setAction(OverlayService.ACTION_START_MANUAL);
+        if (Build.VERSION.SDK_INT >= 26) {
+            startForegroundService(svc);
+        } else {
+            startService(svc);
+        }
+        toast("Manual overlay started (No API).");
+        toggleBtn.postDelayed(this::updateStatus, 300);
+        moveTaskToBack(true);
+    }
+
+    private void onToggleClicked() {
+        if (OverlayService.isRunning() && OverlayService.hasCapture()) {
             Intent stop = new Intent(this, OverlayService.class).setAction(OverlayService.ACTION_STOP);
             startService(stop);
             toggleBtn.postDelayed(this::updateStatus, 250);
@@ -1006,6 +1111,7 @@ public class MainActivity extends Activity {
             return;
         }
 
+        pendingManualStart = false;
         if (!canDrawOverlays()) {
             Intent intent = new Intent(
                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -1037,8 +1143,11 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_NOTIF) {
-            // Proceed even if notifications are denied; overlay still runs as foreground service.
-            requestMediaProjection();
+            if (pendingManualStart) {
+                startManualOverlayService();
+            } else {
+                requestMediaProjection();
+            }
         }
     }
 
@@ -1048,8 +1157,13 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_OVERLAY) {
             updateStatus();
             if (canDrawOverlays()) {
-                onToggleClicked();
+                if (pendingManualStart) {
+                    onManualOverlayClicked();
+                } else {
+                    onToggleClicked();
+                }
             } else {
+                pendingManualStart = false;
                 toast("Overlay permission was not granted.");
             }
         } else if (requestCode == REQ_CAPTURE) {
