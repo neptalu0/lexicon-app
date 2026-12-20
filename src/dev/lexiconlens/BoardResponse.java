@@ -241,6 +241,10 @@ public final class BoardResponse {
     }
 
     public static BoardResponse parse(String rawText) {
+        return parse(rawText, null, null);
+    }
+
+    public static BoardResponse parse(String rawText, Set<String> dictionary, String dictLabel) {
         if (rawText == null || rawText.trim().isEmpty()) {
             return null;
         }
@@ -312,7 +316,16 @@ public final class BoardResponse {
                     }
 
                     MatchResult mr = matchWordToTiles(word, tiles);
-                    if (mr.valid) {
+                    if (mr.valid && dictionary != null && !dictionary.isEmpty() && !dictionary.contains(word)) {
+                        String reason = (dictLabel != null && !dictLabel.isEmpty())
+                                ? ("not in " + dictLabel)
+                                : "not in dictionary";
+                        invalid.add(new Play(
+                                word, note, dmg, hearts, false, -1.0, -1.0, "", score, i,
+                                false, reason, Collections.<Integer>emptySet(),
+                                Collections.<String>emptyList(), false, false
+                        ));
+                    } else if (mr.valid) {
                         boolean usesGem = false;
                         boolean usesHazard = false;
                         List<String> specialTags = new ArrayList<>();

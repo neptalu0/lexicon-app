@@ -8,16 +8,40 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 
 /**
- * Lightweight offline anagram solver for manual board entry (no vision API required).
- * Intentionally does NOT compute heart damage or effects since manual entry has no
- * gem/ailment/treasure/modifier context.
+ * Lightweight offline dictionary & anagram solver supporting both
+ * Bookworm Adventures Vol. 1 and Vol. 2 wordlists.
+ *
+ * Intentionally does NOT compute heart damage or effects during manual entry,
+ * since manual entry has no gem/ailment/treasure/modifier context.
  */
 public final class AnagramSolver {
+    public static final String GAME_VOL1 = "ba1";
+    public static final String GAME_VOL2 = "ba2";
+
+    public static final class WordList {
+        public final String gameVersion;
+        public final List<String> words;
+        public final Set<String> wordSet;
+
+        WordList(String gameVersion, List<String> words, Set<String> wordSet) {
+            this.gameVersion = gameVersion;
+            this.words = words;
+            this.wordSet = wordSet;
+        }
+
+        public boolean contains(String word) {
+            if (word == null) return false;
+            return wordSet.contains(word.trim().toUpperCase(Locale.US));
+        }
+    }
+
     public static final class Result {
         public final List<String> tiles;
         public final List<String> words;
@@ -30,42 +54,72 @@ public final class AnagramSolver {
         }
     }
 
-    private static volatile List<String> cachedWords = null;
+    private static volatile WordList cachedBa1 = null;
+    private static volatile WordList cachedBa2 = null;
 
     private AnagramSolver() {}
 
-    public static List<String> loadDictionary(InputStream gzipStream) throws IOException {
-        List<String> local = cachedWords;
+    public static String normalizeGameVersion(String raw) {
+        if (GAME_VOL2.equalsIgnoreCase(raw)) return GAME_VOL2;
+        return GAME_VOL1;
+    }
+
+    public static String assetNameFor(String gameVersion) {
+        return GAME_VOL2.equals(normalizeGameVersion(gameVersion))
+                ? "words_ba2.txt.gz"
+                : "words_ba1.txt.gz";
+    }
+
+    public static String displayLabelFor(String gameVersion) {
+        return GAME_VOL2.equals(normalizeGameVersion(gameVersion))
+                ? "Vol. 2"
+                : "Vol. 1";
+    }
+
+    public static WordList loadWordList(String gameVersion, InputStream gzipStream) throws IOException {
+        String key = normalizeGameVersion(gameVersion);
+        WordList local = GAME_VOL2.equals(key) ? cachedBa2 : cachedBa1;
         if (local != null) return local;
         synchronized (AnagramSolver.class) {
-            if (cachedWords != null) return cachedWords;
-            List<String> list = new ArrayList<>(175000);
+            local = GAME_VOL2.equals(key) ? cachedBa2 : cachedBa1;
+            if (local != null) return local;
+            List<String> list = new ArrayList<>(GAME_VOL2.equals(key) ? 195000 : 155000);
+            Set<String> set = new HashSet<>(GAME_VOL2.equals(key) ? 262144 : 210000);
             try (BufferedReader br = new BufferedReader(
                     new InputStreamReader(new GZIPInputStream(gzipStream), StandardCharsets.US_ASCII), 16384)) {
                 String line;
                 while ((line = br.readLine()) != null) {
-                    String w = line.trim();
-                    if (w.length() >= 3 && w.length() <= 16) {
+                    String w = line.trim().toUpperCase(Locale.US);
+                    // Vol. 2 can hold 16-tile words with QU (up to 18 chars); allow up to 20.
+                    if (w.length() >= 3 && w.length() <= 20) {
                         list.add(w);
+                        set.add(w);
                     }
                 }
             }
-            cachedWords = list;
-            return list;
+            WordList loaded = new WordList(key, list, set);
+            if (GAME_VOL2.equals(key)) {
+                cachedBa2 = loaded;
+            } else {
+                cachedBa1 = loaded;
+            }
+            return loaded;
         }
+    }
+
+    public static List<String> loadDictionary(InputStream gzipStream) throws IOException {
+        return loadWordList(GAME_VOL1, gzipStream).words;
     }
 
     /**
      * Parses free-form manual board entry (spaces/newlines/commas optional).
-     * Supports "QU" as a single indivisible tile (so typing "QU" or "Q" inside "Q U I T"
-     * keeps QU together if entered as "QU", while "QUIT" splits into Q+U+I+T unless
-     * written "QU I T" or "Q" is treated as QU automatically when user types bare "Q").
+     * Supports "QU" as a single indivisible tile; bare "Q" is treated as "QU"
+     * because every Q tile in Bookworm Adventures is a QU tile.
      */
     public static List<String> parseBoardTiles(String raw) {
         if (raw == null) return Collections.emptyList();
         String up = raw.toUpperCase(Locale.US);
         List<String> tiles = new ArrayList<>();
-        // If user used separators (whitespace/commas/slashes), respect multi-char "QU" token directly.
         String[] parts = up.split("[^A-Z]+");
         for (String part : parts) {
             if (part.isEmpty()) continue;
@@ -75,7 +129,6 @@ public final class AnagramSolver {
                     tiles.add("QU");
                     i++;
                 } else if (c == 'Q') {
-                    // In Bookworm Adventures, Q tiles are always QU.
                     tiles.add("QU");
                 } else if (c >= 'A' && c <= 'Z') {
                     tiles.add(String.valueOf(c));
@@ -105,7 +158,7 @@ public final class AnagramSolver {
                 }
             }
         }
-        int maxLen = Math.min(16, totalChars);
+        int maxLen = Math.min(20, totalChars);
 
         List<String> matches = new ArrayList<>();
         for (int wi = 0; wi < dictionary.size(); wi++) {
@@ -141,7 +194,6 @@ public final class AnagramSolver {
             char c = word.charAt(i);
             if (c < 'A' || c > 'Z') return false;
             if (c == 'Q') {
-                // Every Q tile in Bookworm Adventures is indivisible "QU".
                 if (quLeft <= 0 || i + 1 >= word.length() || word.charAt(i + 1) != 'U') {
                     return false;
                 }
@@ -155,7 +207,6 @@ public final class AnagramSolver {
                 return false;
             }
         }
-        // Note: unused QU tiles are fine; we never split a QU tile into standalone U either.
         return true;
     }
 }

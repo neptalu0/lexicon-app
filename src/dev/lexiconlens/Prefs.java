@@ -13,6 +13,10 @@ public final class Prefs {
     public static final String KEY_MAX_TOKENS = "max_tokens";
     public static final String KEY_TEMPERATURE = "temperature";
     public static final String KEY_PROMPT_VERSION = "prompt_version";
+    public static final String KEY_GAME_VERSION = "game_version";
+
+    public static final String GAME_VOL1 = AnagramSolver.GAME_VOL1;
+    public static final String GAME_VOL2 = AnagramSolver.GAME_VOL2;
 
     public static final int CURRENT_PROMPT_VERSION = 5;
 
@@ -102,6 +106,15 @@ public final class Prefs {
         float v = of(ctx).getFloat(KEY_TEMPERATURE, DEFAULT_TEMPERATURE);
         if (Float.isNaN(v) || Float.isInfinite(v)) return DEFAULT_TEMPERATURE;
         return Math.max(0f, Math.min(2f, v));
+    }
+
+    public static String getGameVersion(Context ctx) {
+        String raw = of(ctx).getString(KEY_GAME_VERSION, GAME_VOL1);
+        return AnagramSolver.normalizeGameVersion(raw);
+    }
+
+    public static void setGameVersion(Context ctx, String version) {
+        of(ctx).edit().putString(KEY_GAME_VERSION, AnagramSolver.normalizeGameVersion(version)).apply();
     }
 
     public static void save(

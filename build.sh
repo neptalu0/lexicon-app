@@ -4,7 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BUILD="$ROOT/build"
 ANDROID_JAR="$ROOT/deps/android.jar"
-KEYSTORE="$ROOT/debug.keystore"
+KEYSTORE="${KEYSTORE:-$ROOT/debug.keystore}"
+RELEASE_KS="$ROOT/release.jks"
+RELEASE_ENV="$ROOT/keystore.env"
 OUT_APK="$ROOT/LexiconLens.apk"
 
 rm -rf "$BUILD"
@@ -36,27 +38,39 @@ d8 --lib "$ANDROID_JAR" --min-api 26 --output "$BUILD/dex" $(cat "$BUILD/classes
 echo "[5/6] Adding classes.dex to APK..."
 (cd "$BUILD/dex" && zip -q -0 "$BUILD/unsigned.apk" classes.dex)
 
-if [ ! -f "$KEYSTORE" ]; then
-    echo "Generating debug keystore..."
-    keytool -genkeypair \
-        -keystore "$KEYSTORE" \
-        -storepass android \
-        -keypass android \
-        -alias androiddebugkey \
-        -keyalg RSA \
-        -keysize 2048 \
-        -validity 10000 \
-        -dname "CN=LexiconLens,O=Debug,C=US"
+if [ -f "$RELEASE_KS" ] && [ -f "$RELEASE_ENV" ]; then
+    # shellcheck disable=SC1090
+    source "$RELEASE_ENV"
+    echo "[6/6] Signing APK with release keystore ($KS_ALIAS)..."
+    apksigner sign \
+        --ks "$RELEASE_KS" \
+        --ks-pass "env:KS_PASS" \
+        --ks-key-alias "$KS_ALIAS" \
+        --key-pass "env:KEY_PASS" \
+        --out "$OUT_APK" \
+        "$BUILD/unsigned.apk"
+else
+    if [ ! -f "$KEYSTORE" ]; then
+        echo "Generating debug keystore..."
+        keytool -genkeypair \
+            -keystore "$KEYSTORE" \
+            -storepass android \
+            -keypass android \
+            -alias androiddebugkey \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=LexiconLens,O=Debug,C=US"
+    fi
+    echo "[6/6] Signing APK with debug keystore..."
+    apksigner sign \
+        --ks "$KEYSTORE" \
+        --ks-pass pass:android \
+        --ks-key-alias androiddebugkey \
+        --key-pass pass:android \
+        --out "$OUT_APK" \
+        "$BUILD/unsigned.apk"
 fi
-
-echo "[6/6] Signing APK with apksigner..."
-apksigner sign \
-    --ks "$KEYSTORE" \
-    --ks-pass pass:android \
-    --ks-key-alias androiddebugkey \
-    --key-pass pass:android \
-    --out "$OUT_APK" \
-    "$BUILD/unsigned.apk"
 
 apksigner verify --print-certs "$OUT_APK"
 echo "Done: $OUT_APK ($(du -h "$OUT_APK" | cut -f1))"

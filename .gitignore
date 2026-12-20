@@ -10,6 +10,8 @@ build/
 deps/
 *.keystore
 *.jks
+*.pass
+keystore.env
 
 # Editor / OS junk
 .DS_Store

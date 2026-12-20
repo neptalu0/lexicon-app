@@ -16,6 +16,12 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.method.LinkMovementMethod;
+import android.text.style.ClickableSpan;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -32,6 +38,8 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     private static final int REQ_OVERLAY = 101;
@@ -43,6 +51,12 @@ public class MainActivity extends Activity {
             "https://raw.githubusercontent.com/neptalu0/lexicon-app/main/CHANGELOG.md";
     private static final String REPO_RELEASES_URL =
             "https://github.com/neptalu0/lexicon-app/releases/latest";
+    private static final String REPO_ISSUES_URL =
+            "https://github.com/neptalu0/lexicon-app/issues/";
+    private static final String REPO_BASE_URL =
+            "https://github.com/neptalu0/lexicon-app";
+    private static final Pattern MD_LINK_PATTERN = Pattern.compile(
+            "\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)|(https?://[^\\s<>()]+)|(?<![A-Za-z0-9_])#(\\d+)\\b");
 
     private EditText baseUrlInput;
     private EditText apiKeyInput;
@@ -60,9 +74,12 @@ public class MainActivity extends Activity {
     private TextView changelogText;
     private boolean updatesExpanded = false;
     private boolean changelogLoading = false;
-    private String cachedChangelog = null;
+    private CharSequence cachedChangelog = null;
     private TextView statusText;
     private Button toggleBtn;
+    private Button gameVol1Btn;
+    private Button gameVol2Btn;
+    private TextView gameVersionHint;
     private LinearLayout manualContent;
     private TextView manualHeaderTitle;
     private EditText manualLettersInput;
@@ -132,6 +149,30 @@ public class MainActivity extends Activity {
         statusBg.setStroke(dp(1), 0xFF5D4826);
         statusText.setBackground(statusBg);
         root.addView(statusText);
+
+        addLabel(root, "Game Version (Dictionary)");
+        LinearLayout gameRow = new LinearLayout(this);
+        gameRow.setOrientation(LinearLayout.HORIZONTAL);
+        gameVol1Btn = makeSmallButton("Vol. 1 (Original)", 0xFF2F261C, 0xFFCBB68E, 0xFF5D4826);
+        gameVol1Btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        gameVol1Btn.setPadding(dp(10), dp(9), dp(10), dp(9));
+        gameVol1Btn.setOnClickListener(v -> selectGameVersion(Prefs.GAME_VOL1));
+        LinearLayout.LayoutParams g1Lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        g1Lp.rightMargin = dp(8);
+        gameRow.addView(gameVol1Btn, g1Lp);
+
+        gameVol2Btn = makeSmallButton("Vol. 2", 0xFF2F261C, 0xFFCBB68E, 0xFF5D4826);
+        gameVol2Btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        gameVol2Btn.setPadding(dp(10), dp(9), dp(10), dp(9));
+        gameVol2Btn.setOnClickListener(v -> selectGameVersion(Prefs.GAME_VOL2));
+        gameRow.addView(gameVol2Btn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(gameRow);
+
+        gameVersionHint = new TextView(this);
+        gameVersionHint.setTextColor(0xFFB5A27D);
+        gameVersionHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        gameVersionHint.setPadding(0, dp(5), 0, 0);
+        root.addView(gameVersionHint);
 
         addLabel(root, "OpenAI-compatible Base URL");
         baseUrlInput = makeInput("https://api.openai.com/v1", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -464,6 +505,8 @@ public class MainActivity extends Activity {
         changelogText.setTypeface(Typeface.MONOSPACE);
         changelogText.setLineSpacing(dp(2), 1.08f);
         changelogText.setTextIsSelectable(true);
+        changelogText.setMovementMethod(LinkMovementMethod.getInstance());
+        changelogText.setLinkTextColor(0xFFF0B849);
         changelogText.setPadding(dp(10), dp(8), dp(10), dp(8));
         GradientDrawable logBg = new GradientDrawable();
         logBg.setColor(0xFF14110D);
@@ -587,7 +630,7 @@ public class MainActivity extends Activity {
             changelogText.setText("Fetching CHANGELOG.md from GitHub...");
         }
         Thread t = new Thread(() -> {
-            String result;
+            CharSequence result;
             boolean ok = false;
             HttpURLConnection conn = null;
             try {
@@ -609,8 +652,8 @@ public class MainActivity extends Activity {
                     }
                     is.close();
                     String md = new String(bos.toByteArray(), StandardCharsets.UTF_8).trim();
-                    result = cleanMarkdownForDisplay(md);
-                    ok = !result.isEmpty();
+                    result = formatChangelogWithLinks(md);
+                    ok = result != null && result.length() > 0;
                 } else {
                     result = "Couldn't load CHANGELOG.md (HTTP " + code + ").\nTap \"CHANGELOG.md\" or \"Releases\" above to view online.";
                 }
@@ -619,7 +662,7 @@ public class MainActivity extends Activity {
             } finally {
                 if (conn != null) conn.disconnect();
             }
-            final String display = result;
+            final CharSequence display = result;
             final boolean fetchedOk = ok;
             runOnUiThread(() -> {
                 changelogLoading = false;
@@ -638,29 +681,121 @@ public class MainActivity extends Activity {
         t.start();
     }
 
-    private static String cleanMarkdownForDisplay(String md) {
+    private void selectGameVersion(String version) {
+        Prefs.setGameVersion(this, version);
+        updateGameVersionButtons();
+    }
+
+    private void updateGameVersionButtons() {
+        String ver = Prefs.getGameVersion(this);
+        boolean isV2 = Prefs.GAME_VOL2.equals(ver);
+        styleSegmentButton(gameVol1Btn, !isV2);
+        styleSegmentButton(gameVol2Btn, isV2);
+        if (gameVersionHint != null) {
+            gameVersionHint.setText(isV2
+                    ? "Active wordlist: Vol. 2 (191,700 words) — filters both Vision scans & Manual solver."
+                    : "Active wordlist: Vol. 1 (151,381 words) — filters both Vision scans & Manual solver.");
+        }
+    }
+
+    private void styleSegmentButton(Button btn, boolean active) {
+        if (btn == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(active ? 0xFFF0B849 : 0xFF241E17);
+        bg.setCornerRadius(dp(8));
+        bg.setStroke(dp(1), active ? 0xFFF7D694 : 0xFF5D4826);
+        btn.setBackground(bg);
+        btn.setTextColor(active ? 0xFF1A140E : 0xFFCBB68E);
+        btn.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+    }
+
+    private CharSequence formatChangelogWithLinks(String md) {
         if (md == null) return "";
+        SpannableStringBuilder out = new SpannableStringBuilder();
         String[] lines = md.replace("\r\n", "\n").split("\n");
-        StringBuilder sb = new StringBuilder();
         for (String raw : lines) {
             String line = raw.trim();
             if (line.isEmpty()) {
-                sb.append('\n');
+                if (out.length() > 0 && out.charAt(out.length() - 1) != '\n') {
+                    out.append('\n');
+                }
+                out.append('\n');
                 continue;
             }
             if (line.startsWith("# ")) {
                 continue; // omit top-level "# Changelog" heading inside card
-            } else if (line.startsWith("## ")) {
-                if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
-                sb.append(line.substring(3).replace("[", "").replace("]", "")).append('\n');
-                continue;
+            }
+            boolean isHeading = false;
+            if (line.startsWith("## ")) {
+                isHeading = true;
+                line = line.substring(3).trim();
+                if (out.length() > 0) {
+                    int n = out.length();
+                    if (out.charAt(n - 1) != '\n') out.append('\n');
+                }
+            } else if (line.startsWith("### ")) {
+                isHeading = true;
+                line = line.substring(4).trim();
             } else if (line.startsWith("- ")) {
                 line = "• " + line.substring(2);
             }
             line = line.replace("**", "").replace("`", "");
-            sb.append(line).append('\n');
+            int startIdx = out.length();
+            appendLineWithLinks(out, line);
+            if (isHeading && out.length() > startIdx) {
+                out.setSpan(new StyleSpan(Typeface.BOLD), startIdx, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new ForegroundColorSpan(0xFFF7D694), startIdx, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            out.append('\n');
         }
-        return sb.toString().replaceAll("\\n{3,}", "\n\n").trim();
+        // Collapse excessive blank lines by rebuilding trimmed trailing newlines
+        while (out.length() > 0 && Character.isWhitespace(out.charAt(out.length() - 1))) {
+            out.delete(out.length() - 1, out.length());
+        }
+        return out;
+    }
+
+    private void appendLineWithLinks(SpannableStringBuilder out, String line) {
+        Matcher m = MD_LINK_PATTERN.matcher(line);
+        int cursor = 0;
+        while (m.find()) {
+            out.append(line, cursor, m.start());
+            String label;
+            String targetUrl;
+            if (m.group(1) != null && m.group(2) != null) {
+                label = m.group(1);
+                targetUrl = m.group(2);
+            } else if (m.group(3) != null) {
+                label = m.group(3);
+                targetUrl = m.group(3);
+                // Strip trailing sentence punctuation from bare URLs
+                while (label.endsWith(".") || label.endsWith(",") || label.endsWith(";") || label.endsWith(")")) {
+                    label = label.substring(0, label.length() - 1);
+                    targetUrl = label;
+                }
+            } else {
+                String num = m.group(4);
+                label = "#" + num;
+                targetUrl = REPO_ISSUES_URL + num;
+            }
+            final String href = targetUrl;
+            int spanStart = out.length();
+            out.append(label);
+            int spanEnd = out.length();
+            if (spanEnd > spanStart) {
+                out.setSpan(new ClickableSpan() {
+                    @Override
+                    public void onClick(View widget) {
+                        openUrl(href);
+                    }
+                }, spanStart, spanEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new ForegroundColorSpan(0xFFF0B849), spanStart, spanEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            cursor = m.end();
+        }
+        if (cursor < line.length()) {
+            out.append(line, cursor, line.length());
+        }
     }
 
     private Button makeSmallButton(String text, int bgColor, int fgColor, int strokeColor) {
@@ -726,6 +861,7 @@ public class MainActivity extends Activity {
         maxTokensInput.setText(String.valueOf(Prefs.getMaxTokens(this)));
         temperatureInput.setText(String.valueOf(Prefs.getTemperature(this)));
         promptInput.setText(Prefs.getPrompt(this));
+        updateGameVersionButtons();
         if (manualLettersInput != null) {
             String draft = Prefs.of(this).getString("manual_board_draft", "");
             manualLettersInput.setText(draft);
@@ -757,27 +893,31 @@ public class MainActivity extends Activity {
             }
             return;
         }
+        final String gameVer = Prefs.getGameVersion(this);
+        final String verLabel = AnagramSolver.displayLabelFor(gameVer);
         manualSolving = true;
         if (manualCalcBtn != null) manualCalcBtn.setEnabled(false);
-        if (manualResultsText != null) manualResultsText.setText("Searching offline dictionary...");
+        if (manualResultsText != null) manualResultsText.setText("Searching " + verLabel + " dictionary...");
 
         Thread t = new Thread(() -> {
             String output;
             try {
-                java.util.List<String> dict = AnagramSolver.loadDictionary(getAssets().open("words.txt.gz"));
-                AnagramSolver.Result res = AnagramSolver.solve(raw, dict, 40);
+                String asset = AnagramSolver.assetNameFor(gameVer);
+                AnagramSolver.WordList wl = AnagramSolver.loadWordList(gameVer, getAssets().open(asset));
+                AnagramSolver.Result res = AnagramSolver.solve(raw, wl.words, 40);
                 StringBuilder sb = new StringBuilder();
-                sb.append("Tiles (").append(res.tiles.size()).append("): ");
+                sb.append(verLabel).append(" · Tiles (").append(res.tiles.size()).append("): ");
                 for (int i = 0; i < res.tiles.size(); i++) {
                     if (i > 0) sb.append(' ');
                     sb.append(res.tiles.get(i));
                 }
                 sb.append('\n');
                 if (res.words.isEmpty()) {
-                    sb.append("\nNo 3+ letter words found.");
+                    sb.append("\nNo 3+ letter words found in ").append(verLabel).append('.');
                 } else {
                     sb.append("Found ").append(res.totalMatches)
-                            .append(" words (showing top ").append(res.words.size())
+                            .append(" words in ").append(verLabel)
+                            .append(" (top ").append(res.words.size())
                             .append(" longest; no dmg/gems/buffs):\n\n");
                     for (int i = 0; i < res.words.size(); i++) {
                         String w = res.words.get(i);

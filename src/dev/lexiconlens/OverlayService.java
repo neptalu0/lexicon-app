@@ -940,6 +940,8 @@ public class OverlayService extends Service {
         String apiKey = Prefs.getApiKey(this);
         String model = Prefs.getModel(this);
         String prompt = Prefs.getPrompt(this);
+        String gameVer = Prefs.getGameVersion(this);
+        String gameLabel = AnagramSolver.displayLabelFor(gameVer);
         int maxWidth = Prefs.getMaxWidth(this);
         int maxTokens = Prefs.getMaxTokens(this);
         float temperature = Prefs.getTemperature(this);
@@ -995,7 +997,12 @@ public class OverlayService extends Service {
                     try {
                         String reply = OpenAiClient.askWithImage(
                                 baseUrl, apiKey, model, prompt, jpegCopy, maxTokens, temperature);
-                        BoardResponse parsed = BoardResponse.parse(reply);
+                        Set<String> dictSet = null;
+                        try {
+                            String asset = AnagramSolver.assetNameFor(gameVer);
+                            dictSet = AnagramSolver.loadWordList(gameVer, getAssets().open(asset)).wordSet;
+                        } catch (Throwable ignored) {}
+                        BoardResponse parsed = BoardResponse.parse(reply, dictSet, gameLabel);
                         long dt = System.currentTimeMillis() - t0;
                         mainHandler.post(() -> {
                             lastRawReply = reply;
@@ -1008,7 +1015,7 @@ public class OverlayService extends Service {
                             hasAnyResult = true;
                             setBubbleBusy(false);
                             busy.set(false);
-                            String statusPrefix = model + " · " + String.format(Locale.US, "%.1fs", dt / 1000.0);
+                            String statusPrefix = model + " · " + gameLabel + " · " + String.format(Locale.US, "%.1fs", dt / 1000.0);
                             if (parsed != null && (!parsed.validPlays.isEmpty() || !parsed.tiles.isEmpty())) {
                                 int rej = parsed.invalidPlays.size();
                                 String suffix = rej > 0 ? (" · " + rej + " dropped") : "";
